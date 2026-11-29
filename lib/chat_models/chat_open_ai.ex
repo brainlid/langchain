@@ -418,7 +418,8 @@ defmodule LangChain.ChatModels.ChatOpenAI do
 
     # What sampling temperature to use, between 0 and 2. Higher values like 0.8
     # will make the output more random, while lower values like 0.2 will make it
-    # more focused and deterministic.
+    # more focused and deterministic. Set to `nil` to omit it from the API
+    # request; some models reject this parameter.
     field :temperature, :float, default: 1.0
     # Number between -2.0 and 2.0. Positive values penalize new tokens based on
     # their existing frequency in the text so far, decreasing the model's
@@ -457,6 +458,8 @@ defmodule LangChain.ChatModels.ChatOpenAI do
     # https://platform.openai.com/docs/guides/text-generation/reproducible-outputs
     field :seed, :integer
     # How many chat completion choices to generate for each input message.
+    # Set to `nil` to omit it from the API request; some models reject this
+    # parameter.
     field :n, :integer, default: 1
     field :json_response, :boolean, default: false
     field :json_schema, :map, default: nil
@@ -617,11 +620,11 @@ defmodule LangChain.ChatModels.ChatOpenAI do
   def for_api(%ChatOpenAI{} = openai, messages, tools) do
     %{
       model: openai.model,
-      temperature: openai.temperature,
-      n: openai.n,
       stream: openai.stream,
       messages: ChatCompletionsFormat.messages_for_api(messages, system_role: system_role(openai))
     }
+    |> Utils.conditionally_add_to_map(:temperature, openai.temperature)
+    |> Utils.conditionally_add_to_map(:n, openai.n)
     |> Utils.conditionally_add_to_map(:user, openai.user)
     |> Utils.conditionally_add_to_map(:frequency_penalty, openai.frequency_penalty)
     |> Utils.conditionally_add_to_map(:response_format, set_response_format(openai))
