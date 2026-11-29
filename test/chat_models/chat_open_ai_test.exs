@@ -181,6 +181,26 @@ defmodule LangChain.ChatModels.ChatOpenAITest do
       assert openai.logprobs == true
       assert openai.top_logprobs == nil
     end
+
+    test "rejects invalid temperature and n" do
+      assert {:error, changeset} =
+               ChatOpenAI.new(%{"model" => @test_model, "temperature" => -0.1})
+
+      refute changeset.valid?
+      assert {"must be greater than or equal to %{number}", _} = changeset.errors[:temperature]
+
+      assert {:error, changeset} =
+               ChatOpenAI.new(%{"model" => @test_model, "temperature" => 2.5})
+
+      refute changeset.valid?
+      assert {"must be less than or equal to %{number}", _} = changeset.errors[:temperature]
+
+      assert {:error, changeset} =
+               ChatOpenAI.new(%{"model" => @test_model, "n" => 0})
+
+      refute changeset.valid?
+      assert {"must be greater than or equal to %{number}", _} = changeset.errors[:n]
+    end
   end
 
   describe "for_api/3" do
@@ -336,6 +356,61 @@ defmodule LangChain.ChatModels.ChatOpenAITest do
       data = ChatOpenAI.for_api(openai, [], [])
       assert data[:logprobs] == nil
       assert data[:top_logprobs] == nil
+    end
+
+    test "includes the default temperature and n" do
+      openai = ChatOpenAI.new!(%{model: @test_model})
+      data = ChatOpenAI.for_api(openai, [], [])
+      assert data.temperature == 1.0
+      assert data.n == 1
+    end
+
+    test "includes explicit temperature and n, including zero" do
+      openai = ChatOpenAI.new!(%{model: @test_model, temperature: 0, n: 2})
+      data = ChatOpenAI.for_api(openai, [], [])
+      assert data.temperature == 0.0
+      assert data.n == 2
+    end
+
+    test "omits temperature and n when set to nil" do
+      openai = ChatOpenAI.new!(%{model: "gpt-5-search-api", temperature: nil, n: nil})
+      data = ChatOpenAI.for_api(openai, [], [])
+      refute Map.has_key?(data, :temperature)
+      refute Map.has_key?(data, :n)
+    end
+
+    test "omits temperature and n when set to nil with string keys" do
+      openai = ChatOpenAI.new!(%{"model" => @test_model, "temperature" => nil, "n" => nil})
+      data = ChatOpenAI.for_api(openai, [], [])
+      refute Map.has_key?(data, :temperature)
+      refute Map.has_key?(data, :n)
+    end
+
+    test "omits only the parameter set to nil" do
+      temperature_nil = ChatOpenAI.new!(%{model: @test_model, temperature: nil})
+      data = ChatOpenAI.for_api(temperature_nil, [], [])
+      refute Map.has_key?(data, :temperature)
+      assert data.n == 1
+
+      n_nil = ChatOpenAI.new!(%{model: @test_model, n: nil})
+      data = ChatOpenAI.for_api(n_nil, [], [])
+      assert data.temperature == 1.0
+      refute Map.has_key?(data, :n)
+    end
+
+    test "omits temperature and n after a serialize and restore round trip" do
+      original = ChatOpenAI.new!(%{model: @test_model, temperature: nil, n: nil})
+      config = ChatOpenAI.serialize_config(original)
+      assert config["temperature"] == nil
+      assert config["n"] == nil
+
+      assert {:ok, restored} = ChatOpenAI.restore_from_map(config)
+      assert restored.temperature == nil
+      assert restored.n == nil
+
+      data = ChatOpenAI.for_api(restored, [], [])
+      refute Map.has_key?(data, :temperature)
+      refute Map.has_key?(data, :n)
     end
   end
 
