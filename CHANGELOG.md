@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.16.1
+
+`ChatOpenAI` can now leave `temperature` and `n` out of the request, for
+models that reject them. Two documentation additions cover parsing and
+pre-checking tool arguments, and retrying timeouts and rate limits.
+
+No breaking changes. The defaults are still sent as before.
+
+### Added
+
+- Guide "Parsing and Pre-Checking Tool Arguments", covering `parse_args/1`
+  (Ecto embedded schema and Zoi examples), `parse_args/2` with the
+  requesting user's scope, and checking a call before approval.
+  https://github.com/brainlid/langchain/pull/712
+- Each chat model's "Connection Retry Behavior" docs explain that timeouts
+  and rate limits can be retried through `LLMChain.run/2`'s `:with_fallbacks`
+  option. https://github.com/brainlid/langchain/pull/711
+
+### Fixed
+
+- `ChatOpenAI` omits `temperature` or `n` from the API request when set to
+  `nil`, so models that reject those parameters can be used. Defaults and
+  explicit values, including a temperature of `0`, are still sent.
+  https://github.com/brainlid/langchain/pull/713
+
 ## v0.16.0
 
 Tools that interrupt a run, and runs that wait for a specific tool, now behave
