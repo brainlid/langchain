@@ -4756,6 +4756,46 @@ data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text
       assert error.message == "Quota exceeded for aiplatform.googleapis.com"
       assert ChatAnthropic.retry_on_fallback?(error)
     end
+
+    test "do_process_response/2 reads a Google Cloud unavailable error as overloaded",
+         %{vertex: vertex} do
+      model = ChatAnthropic.new!(%{model: @vertex_test_model, vertex: vertex})
+
+      unavailable = %{
+        "error" => %{
+          "code" => 503,
+          "message" => "The service is currently unavailable.",
+          "status" => "UNAVAILABLE"
+        }
+      }
+
+      assert {:error, %LangChainError{type: "overloaded"} = error} =
+               ChatAnthropic.do_process_response(model, unavailable)
+
+      assert error.message == "The service is currently unavailable."
+      assert ChatAnthropic.retry_on_fallback?(error)
+    end
+
+    test "do_process_response/2 reads a streamed Google Cloud deadline error as a timeout",
+         %{vertex: vertex} do
+      model = ChatAnthropic.new!(%{model: @vertex_test_model, stream: true, vertex: vertex})
+
+      deadline_exceeded = [
+        %{
+          "error" => %{
+            "code" => 504,
+            "message" => "Deadline expired before operation could complete.",
+            "status" => "DEADLINE_EXCEEDED"
+          }
+        }
+      ]
+
+      assert {:error, %LangChainError{type: "timeout"} = error} =
+               ChatAnthropic.do_process_response(model, deadline_exceeded)
+
+      assert error.message == "Deadline expired before operation could complete."
+      assert ChatAnthropic.retry_on_fallback?(error)
+    end
   end
 
   describe "cache_messages for multi-turn conversations" do

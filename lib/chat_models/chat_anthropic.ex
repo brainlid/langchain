@@ -1788,14 +1788,28 @@ defmodule LangChain.ChatModels.ChatAnthropic do
     do_process_response(model, error)
   end
 
-  # A non-streamed 429 is matched by its HTTP status. A streamed one only names
-  # the error in Google Cloud's `status`.
+  # Google Cloud names its errors in `status`, without the `type` that `retry_on_fallback?/1` reads.
+  # Only a streamed 429 gets here, a non-streamed one is matched by its HTTP status.
   def do_process_response(
         %ChatAnthropic{vertex: %VertexConfig{}},
         %{"error" => %{"status" => "RESOURCE_EXHAUSTED", "message" => message}} = response
       ) do
     {:error,
      LangChainError.exception(type: "rate_limit_exceeded", message: message, original: response)}
+  end
+
+  def do_process_response(
+        %ChatAnthropic{vertex: %VertexConfig{}},
+        %{"error" => %{"status" => "UNAVAILABLE", "message" => message}} = response
+      ) do
+    {:error, LangChainError.exception(type: "overloaded", message: message, original: response)}
+  end
+
+  def do_process_response(
+        %ChatAnthropic{vertex: %VertexConfig{}},
+        %{"error" => %{"status" => "DEADLINE_EXCEEDED", "message" => message}} = response
+      ) do
+    {:error, LangChainError.exception(type: "timeout", message: message, original: response)}
   end
 
   def do_process_response(_model, %{"error" => %{"message" => reason} = error} = response) do
