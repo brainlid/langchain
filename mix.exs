@@ -210,6 +210,7 @@ defmodule LangChain.MixProject do
         Utils: [
           LangChain.Utils,
           LangChain.Utils.BedrockConfig,
+          LangChain.Utils.VertexConfig,
           LangChain.Utils.ChatTemplates,
           LangChain.Utils.ChainResult,
           LangChain.Config,
