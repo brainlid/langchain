@@ -2880,7 +2880,23 @@ defmodule LangChain.ChatModels.ChatAnthropic do
 
   defp parse_anthropic_citations(_), do: []
 
-  defp parse_anthropic_citation(%{"type" => type} = citation) do
+  defp parse_anthropic_citation(%{"type" => "web_search_result_location"} = citation) do
+    Citation.new!(%{
+      cited_text: Map.get(citation, "cited_text"),
+      source: %{
+        type: :web,
+        title: Map.get(citation, "title"),
+        url: Map.get(citation, "url")
+      },
+      metadata: %{
+        "provider_type" => "web_search_result_location",
+        "encrypted_index" => Map.get(citation, "encrypted_index")
+      }
+    })
+  end
+
+  defp parse_anthropic_citation(%{"type" => type} = citation)
+       when type in ["char_location", "page_location", "content_block_location"] do
     Citation.new!(%{
       cited_text: Map.get(citation, "cited_text"),
       source: %{
@@ -2889,6 +2905,15 @@ defmodule LangChain.ChatModels.ChatAnthropic do
         document_id: to_string(Map.get(citation, "document_index"))
       },
       metadata: build_anthropic_citation_metadata(type, citation)
+    })
+  end
+
+  defp parse_anthropic_citation(%{"type" => type} = citation) do
+    Logger.warning("Unknown Anthropic citation type: #{type}")
+
+    Citation.new!(%{
+      cited_text: Map.get(citation, "cited_text"),
+      metadata: %{"provider_type" => type, "raw" => citation}
     })
   end
 
@@ -2917,6 +2942,20 @@ defmodule LangChain.ChatModels.ChatAnthropic do
   end
 
   # -- Citation serialization for API round-trip --
+
+  defp citation_for_api(
+         %Citation{metadata: %{"provider_type" => "web_search_result_location"} = meta} = citation
+       ) do
+    %{
+      "type" => "web_search_result_location",
+      "cited_text" => citation.cited_text,
+      "url" => citation.source && citation.source.url,
+      "title" => citation.source && citation.source.title,
+      "encrypted_index" => Map.get(meta, "encrypted_index")
+    }
+  end
+
+  defp citation_for_api(%Citation{metadata: %{"raw" => raw}}) when is_map(raw), do: raw
 
   defp citation_for_api(%Citation{} = citation) do
     meta = citation.metadata || %{}

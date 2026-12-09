@@ -67,7 +67,7 @@ defmodule LangChain.Message.Citation do
   @spec source_urls([t()]) :: [String.t()]
   def source_urls(citations) when is_list(citations) do
     citations
-    |> Enum.map(& &1.source.url)
+    |> Enum.map(&(&1.source && &1.source.url))
     |> Enum.reject(&is_nil/1)
     |> Enum.uniq()
   end
