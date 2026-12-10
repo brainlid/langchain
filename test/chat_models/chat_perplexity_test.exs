@@ -1235,4 +1235,76 @@ defmodule LangChain.ChatModels.ChatPerplexityTest do
       :telemetry.detach("test-perplexity-streamed-token-usage-stop")
     end
   end
+
+  describe "integration attribution header" do
+    setup :verify_on_exit!
+
+    @ok_body %{
+      "choices" => [
+        %{
+          "finish_reason" => "stop",
+          "index" => 0,
+          "message" => %{"role" => "assistant", "content" => "Hi"}
+        }
+      ]
+    }
+
+    test "non-streaming requests to api.perplexity.ai send x-pplx-integration" do
+      perplexity = ChatPerplexity.new!(%{model: @test_model, api_key: "test-key"})
+
+      expect(Req, :post, fn req ->
+        assert %{"x-pplx-integration" => ["langchain-elixir"]} = req.headers
+        {:ok, %Req.Response{status: 200, body: @ok_body}}
+      end)
+
+      assert {:ok, [%Message{}]} =
+               ChatPerplexity.call(perplexity, [Message.new_user!("Hi")], [])
+    end
+
+    test "streaming requests to api.perplexity.ai send x-pplx-integration" do
+      perplexity =
+        ChatPerplexity.new!(%{model: @test_model, api_key: "test-key", stream: true})
+
+      expect(Req, :post, fn req, _opts ->
+        assert %{"x-pplx-integration" => ["langchain-elixir"]} = req.headers
+        {:ok, %Req.Response{status: 200, headers: %{}, body: []}}
+      end)
+
+      assert {:ok, _} = ChatPerplexity.call(perplexity, [Message.new_user!("Hi")], [])
+    end
+
+    test "matches the Perplexity host case-insensitively" do
+      perplexity =
+        ChatPerplexity.new!(%{
+          model: @test_model,
+          api_key: "test-key",
+          endpoint: "https://API.Perplexity.AI/chat/completions"
+        })
+
+      expect(Req, :post, fn req ->
+        assert %{"x-pplx-integration" => ["langchain-elixir"]} = req.headers
+        {:ok, %Req.Response{status: 200, body: @ok_body}}
+      end)
+
+      assert {:ok, [%Message{}]} =
+               ChatPerplexity.call(perplexity, [Message.new_user!("Hi")], [])
+    end
+
+    test "requests to a custom endpoint omit x-pplx-integration" do
+      perplexity =
+        ChatPerplexity.new!(%{
+          model: @test_model,
+          api_key: "test-key",
+          endpoint: "https://proxy.example.com/api.perplexity.ai/chat/completions"
+        })
+
+      expect(Req, :post, fn req ->
+        refute Map.has_key?(req.headers, "x-pplx-integration")
+        {:ok, %Req.Response{status: 200, body: @ok_body}}
+      end)
+
+      assert {:ok, [%Message{}]} =
+               ChatPerplexity.call(perplexity, [Message.new_user!("Hi")], [])
+    end
+  end
 end

@@ -18,6 +18,10 @@ defmodule LangChain.ChatModels.ChatPerplexity do
   Overall, this implementation provides a unified interface for interacting with the Perplexity Chat API
   while working around its limitations regarding tool calling.
 
+  Requests sent to `api.perplexity.ai` include an `x-pplx-integration: langchain-elixir`
+  header, which Perplexity uses to attribute API traffic to this library. Requests to
+  any other `endpoint`, such as a proxy, do not include it.
+
   ## Tool Calls
 
   In order to use tool calls, you need specifically prompt Perplexity as outlined in their
