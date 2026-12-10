@@ -54,6 +54,24 @@ defmodule LangChain.Chains.RoutingChain do
 
   Handlers are registered on the internally run `LLMChain`, so the full set of
   `LangChain.Chains.ChainCallbacks` events is available.
+
+  ## Custom Context
+
+  The `custom_context` given here becomes the `custom_context` of the
+  internally run `LLMChain`. Callback handlers receive that chain, so they can
+  read it to attribute the run, for instance to the conversation or request
+  being routed. The OpenTelemetry integration reads it too:
+  `:conversation_id`, `:agent_name`, `:agent_id` and `:otel_attributes` set
+  here land on the run's spans. Defaults to `nil`.
+
+      RoutingChain.new!(%{
+        llm: llm,
+        input_text: user_text,
+        routes: routes,
+        default_route: default_route,
+        callbacks: [%{on_llm_token_usage: &record_usage/2}],
+        custom_context: %{conversation_id: conversation_id}
+      })
   """
   use Ecto.Schema
   import Ecto.Changeset
@@ -76,11 +94,21 @@ defmodule LangChain.Chains.RoutingChain do
     field :verbose, :boolean, default: false
     # A list of maps for callback handlers, applied to the internally run LLMChain
     field :callbacks, {:array, :map}, default: []
+    # Set as the `custom_context` of the internally run LLMChain
+    field :custom_context, :any, virtual: true
   end
 
   @type t :: %RoutingChain{}
 
-  @create_fields [:llm, :input_text, :routes, :default_route, :verbose, :callbacks]
+  @create_fields [
+    :llm,
+    :input_text,
+    :routes,
+    :default_route,
+    :verbose,
+    :callbacks,
+    :custom_context
+  ]
   @required_fields [:llm, :input_text, :routes, :default_route]
 
   @doc """
@@ -154,7 +182,12 @@ defmodule LangChain.Chains.RoutingChain do
       ]
       |> PromptTemplate.to_messages!(%{input: chain.input_text, routes: chain.routes})
 
-    %{llm: chain.llm, verbose: chain.verbose, callbacks: chain.callbacks}
+    %{
+      llm: chain.llm,
+      verbose: chain.verbose,
+      callbacks: chain.callbacks,
+      custom_context: chain.custom_context
+    }
     |> LLMChain.new!()
     |> LLMChain.add_messages(messages)
     |> LLMChain.run(opts)

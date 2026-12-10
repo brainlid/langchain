@@ -164,12 +164,18 @@ Passage:
   - `:callbacks` - a list of callback handler maps to register on the
     internally run `LLMChain`. See `LangChain.Chains.ChainCallbacks` for the
     available events. Defaults to `[]`.
+  - `:custom_context` - set as the `custom_context` of the internally run
+    `LLMChain`. Callback handlers receive that chain, so they can read it to
+    attribute the run, and the OpenTelemetry integration applies its
+    `:conversation_id`, `:agent_name`, `:agent_id` and `:otel_attributes` to
+    the run's spans. Defaults to `nil`.
   """
   @spec run_chain(ChatOpenAI.t(), json_schema :: map(), prompt :: [any()], opts :: Keyword.t()) ::
           {:ok, LLMChain.t()} | {:error, LLMChain.t(), LangChainError.t()}
   def run_chain(llm, json_schema, prompt, opts \\ []) do
     verbose = Keyword.get(opts, :verbose, false)
     callbacks = Keyword.get(opts, :callbacks, [])
+    custom_context = Keyword.get(opts, :custom_context)
 
     messages =
       [
@@ -180,7 +186,7 @@ Passage:
       ]
       |> PromptTemplate.to_messages!(%{input: prompt})
 
-    %{llm: llm, verbose: verbose, callbacks: callbacks}
+    %{llm: llm, verbose: verbose, callbacks: callbacks, custom_context: custom_context}
     |> LLMChain.new!()
     |> LLMChain.add_tools(build_extract_function(json_schema))
     |> LLMChain.add_messages(messages)

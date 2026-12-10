@@ -182,6 +182,45 @@ defmodule LangChain.Chains.RoutingChainTest do
     end
   end
 
+  describe "custom_context" do
+    test "is set on the internally run LLMChain", %{
+      llm: llm,
+      input_text: input_text,
+      routes: routes,
+      default_route: default_route
+    } do
+      test_pid = self()
+
+      handler = %{
+        on_message_processed: fn chain, _message ->
+          send(test_pid, {:custom_context, chain.custom_context})
+        end
+      }
+
+      expect(ChatOpenAI, :call, fn _model, _messages, _tools ->
+        {:ok, [Message.new_assistant!("blog")]}
+      end)
+
+      assert {:ok, %LLMChain{custom_context: %{conversation_id: "conv-1", request_seq: 3}}} =
+               %{
+                 llm: llm,
+                 input_text: input_text,
+                 routes: routes,
+                 default_route: default_route,
+                 callbacks: [handler],
+                 custom_context: %{conversation_id: "conv-1", request_seq: 3}
+               }
+               |> RoutingChain.new!()
+               |> RoutingChain.run()
+
+      assert_received {:custom_context, %{conversation_id: "conv-1", request_seq: 3}}
+    end
+
+    test "defaults to nil", %{routing_chain: routing_chain} do
+      assert routing_chain.custom_context == nil
+    end
+  end
+
   describe "evaluate/2" do
     test "returns the selected chain to use", %{
       routing_chain: routing_chain,

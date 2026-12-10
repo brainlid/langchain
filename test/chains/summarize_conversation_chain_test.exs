@@ -323,6 +323,40 @@ defmodule LangChain.Chains.SummarizeConversationChainTest do
     end
   end
 
+  describe "custom_context" do
+    test "is set on the internally run LLMChain", %{llm_anthropic: llm} do
+      test_pid = self()
+
+      handler = %{
+        on_message_processed: fn chain, _message ->
+          send(test_pid, {:custom_context, chain.custom_context})
+        end
+      }
+
+      expect(ChatAnthropic, :call, fn _model, _messages, _tools ->
+        {:ok, [Message.new_assistant!("- Fake summary")]}
+      end)
+
+      summarizer =
+        SummarizeConversationChain.new!(%{
+          llm: llm,
+          keep_count: 2,
+          threshold_count: 6,
+          callbacks: [handler],
+          custom_context: %{conversation_id: "conv-1", request_seq: 3}
+        })
+
+      assert {:ok, %LLMChain{custom_context: %{conversation_id: "conv-1", request_seq: 3}}} =
+               SummarizeConversationChain.run(summarizer, "text to summarize")
+
+      assert_received {:custom_context, %{conversation_id: "conv-1", request_seq: 3}}
+    end
+
+    test "defaults to nil", %{summarizer: summarizer} do
+      assert summarizer.custom_context == nil
+    end
+  end
+
   describe "run/2" do
     @tag live_call: true, live_anthropic: true
     test "runs the summarizer chain to create summary", %{llm_anthropic: llm, chain: chain} do
