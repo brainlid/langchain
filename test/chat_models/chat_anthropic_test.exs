@@ -17,11 +17,13 @@ defmodule LangChain.ChatModels.ChatAnthropicTest do
   alias LangChain.BedrockHelpers
   alias LangChain.LangChainError
   alias LangChain.Utils.BedrockStreamDecoder
+  alias LangChain.Utils.AnthropicVertexConfig
 
   @test_model "claude-haiku-4-5"
   @sonnet "claude-sonnet-4-6"
   @bedrock_test_model "us.anthropic.claude-haiku-4-5-20251001-v1:0"
-  @apis [:anthropic, :anthropic_bedrock]
+  @vertex_test_model "claude-haiku-5-5"
+  @apis [:anthropic, :anthropic_bedrock, :anthropic_vertex]
 
   defp hello_world(_args, _context) do
     "Hello world!"
@@ -29,6 +31,17 @@ defmodule LangChain.ChatModels.ChatAnthropicTest do
 
   defp api_config_for(:anthropic_bedrock) do
     %{bedrock: BedrockHelpers.bedrock_config(), model: @bedrock_test_model}
+  end
+
+  # The access token comes from `gcloud auth print-access-token`, as for the ChatVertexAI tests.
+  defp api_config_for(:anthropic_vertex) do
+    %{
+      vertex: %{
+        project_id: Application.fetch_env!(:langchain, :vertex_project_id),
+        access_token: fn -> Application.fetch_env!(:langchain, :vertex_ai_key) end
+      },
+      model: @vertex_test_model
+    }
   end
 
   defp api_config_for(:anthropic) do
@@ -2534,6 +2547,27 @@ defmodule LangChain.ChatModels.ChatAnthropicTest do
                "Received error from API: The security token included in the request is invalid."
     end
 
+    @tag live_call: true, live_anthropic_vertex: true
+    test "Vertex AI: handles when an invalid access token is given" do
+      vertex = %{
+        project_id: Application.fetch_env!(:langchain, :vertex_project_id),
+        access_token: fn -> "invalid" end
+      }
+
+      messages = [Message.new_user!("Return the response 'Colorful Threads'.")]
+
+      streamed = ChatAnthropic.new!(%{stream: true, model: @vertex_test_model, vertex: vertex})
+
+      assert {:error, %LangChainError{message: "Authentication failure with request"}} =
+               ChatAnthropic.call(streamed, messages)
+
+      not_streamed =
+        ChatAnthropic.new!(%{stream: false, model: @vertex_test_model, vertex: vertex})
+
+      assert {:error, %LangChainError{type: "authentication_error"}} =
+               ChatAnthropic.call(not_streamed, messages)
+    end
+
     @tag live_call: true, live_anthropic: true
     test "handles strict tool_call with text content response when NOT streaming" do
       chat =
@@ -2753,7 +2787,7 @@ defmodule LangChain.ChatModels.ChatAnthropicTest do
 
         assert_received {:fired_ratelimit_info, info}
 
-        if api != :anthropic_bedrock do
+        if api == :anthropic do
           assert %{
                    "anthropic-ratelimit-requests-limit" => _,
                    "anthropic-ratelimit-requests-remaining" => _,
@@ -2769,9 +2803,10 @@ defmodule LangChain.ChatModels.ChatAnthropicTest do
 
         assert_received {:fired_response_headers, response_headers}
 
-        assert %{
-                 "connection" => ["keep-alive"]
-               } = response_headers
+        # Google's front end for Vertex AI does not send a connection header.
+        if api != :anthropic_vertex do
+          assert %{"connection" => ["keep-alive"]} = response_headers
+        end
 
         if api == :anthropic_bedrock do
           assert response_headers["content-type"] == ["application/vnd.amazon.eventstream"]
@@ -4586,7 +4621,7 @@ data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text
     describe "#{BedrockHelpers.prefix_for(api)} works within a chain" do
       Module.put_attribute(__MODULE__, :tag, {:"live_#{api}", true})
       @tag live_call: true, live_api: api
-      test "works with a streaming response", %{api_config: api_config} do
+      test "works with a streaming response", %{api_config: api_config, live_api: api} do
         test_pid = self()
 
         handler = %{
@@ -4614,7 +4649,15 @@ data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text
         # the final message includes the token usage
         assert %TokenUsage{input: usage} = updated_chain.last_message.metadata.usage
         # Anthropic and Bedrock compute token usage differently for the same inputs.
-        assert usage in [20, 40]
+        # The Vertex test model is Claude Haiku 5.5, which counts 30.
+        expected_usages =
+          if api == :anthropic_vertex do
+            [30]
+          else
+            [20, 40]
+          end
+
+        assert usage in expected_usages
 
         assert_received {:streamed_fn, data}
         assert [%MessageDelta{role: :assistant} | _] = data
@@ -4654,15 +4697,24 @@ data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text
         assert updated_chain.last_message.content == [ContentPart.text!("Hi!")]
         assert updated_chain.last_message.status == :complete
         assert updated_chain.last_message.role == :assistant
-        # the last message includes the token usage
-        assert %TokenUsage{input: 20} = updated_chain.last_message.metadata.usage
+        # the last message includes the token usage. The Vertex test model is
+        # Claude Haiku 5.5, which counts 30 input tokens where Claude Haiku 4.5 counts 20.
+        expected_input =
+          if api == :anthropic_vertex do
+            30
+          else
+            20
+          end
+
+        assert %TokenUsage{input: ^expected_input} = updated_chain.last_message.metadata.usage
 
         assert_received {:received_msg, data}
         assert %Message{role: :assistant} = data
 
         assert_received {:fired_ratelimit_info, info}
 
-        if api != :anthropic_bedrock do
+        # Only the Anthropic API sends rate limit headers.
+        if api == :anthropic do
           assert %{
                    "anthropic-ratelimit-requests-limit" => _,
                    "anthropic-ratelimit-requests-remaining" => _,
@@ -4678,15 +4730,16 @@ data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text
 
         # should have fired the token usage callback
         assert_received {:fired_token_usage, usage}
-        assert %TokenUsage{input: 20} = usage
+        assert %TokenUsage{input: ^expected_input} = usage
 
         # should have fired the response headers callback
         assert_received {:fired_response_headers, response_headers}
+        assert %{"content-type" => ["application/json"]} = response_headers
 
-        assert %{
-                 "connection" => ["keep-alive"],
-                 "content-type" => ["application/json"]
-               } = response_headers
+        # Google's front end for Vertex AI does not send a connection header.
+        if api != :anthropic_vertex do
+          assert %{"connection" => ["keep-alive"]} = response_headers
+        end
       end
 
       Module.put_attribute(__MODULE__, :tag, {:"live_#{api}", true})
@@ -5017,6 +5070,180 @@ data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text
 
       model = ChatAnthropic.new!(%{stream: true, model: @test_model, api_key: "secret-key"})
       ChatAnthropic.call(model, "prompt", [])
+    end
+  end
+
+  describe "Vertex AI" do
+    setup do
+      vertex = %{project_id: "my-project", access_token: fn -> "vertex-token" end}
+      %{vertex: vertex}
+    end
+
+    test "new/1 accepts a vertex config with the defaults", %{vertex: vertex} do
+      assert {:ok, %ChatAnthropic{vertex: %AnthropicVertexConfig{} = config}} =
+               ChatAnthropic.new(%{model: @vertex_test_model, vertex: vertex})
+
+      assert %AnthropicVertexConfig{project_id: "my-project", region: "global"} = config
+    end
+
+    test "new/1 rejects vertex together with bedrock", %{vertex: vertex} do
+      assert {:error, changeset} =
+               ChatAnthropic.new(%{
+                 model: @vertex_test_model,
+                 vertex: vertex,
+                 bedrock: %{credentials: fn -> [] end, region: "us-east-1"}
+               })
+
+      assert {"cannot be used together with bedrock", _} = changeset.errors[:vertex]
+    end
+
+    test "for_api/3 moves the model out of the body and adds the Vertex anthropic_version",
+         %{vertex: vertex} do
+      model = ChatAnthropic.new!(%{model: @vertex_test_model, stream: true, vertex: vertex})
+
+      data = ChatAnthropic.for_api(model, [Message.new_user!("Hi")], [])
+
+      refute Map.has_key?(data, :model)
+      assert %{anthropic_version: "vertex-2023-10-16", stream: true} = data
+    end
+
+    test "sends the request to Vertex with the Google access token", %{vertex: vertex} do
+      expect(Req, :post, fn req_struct, _opts ->
+        assert URI.to_string(req_struct.url) ==
+                 "https://aiplatform.googleapis.com/v1/projects/my-project/locations/global/publishers/anthropic/models/#{@vertex_test_model}:streamRawPredict"
+
+        assert req_struct.headers["authorization"] == ["Bearer vertex-token"]
+        assert req_struct.headers["anthropic-beta"] == ["structured-outputs-2025-11-13"]
+        refute Map.has_key?(req_struct.headers, "x-api-key")
+        refute Map.has_key?(req_struct.headers, "anthropic-version")
+      end)
+
+      model =
+        ChatAnthropic.new!(%{
+          stream: true,
+          model: @vertex_test_model,
+          api_key: "anthropic-key",
+          vertex: vertex
+        })
+
+      ChatAnthropic.call(model, "prompt", [])
+    end
+
+    test "sends a non-streamed request to Vertex with the transformed body and access token",
+         %{vertex: vertex} do
+      expect(Req, :post, fn req_struct ->
+        assert URI.to_string(req_struct.url) ==
+                 "https://aiplatform.googleapis.com/v1/projects/my-project/locations/global/publishers/anthropic/models/#{@vertex_test_model}:rawPredict"
+
+        assert req_struct.headers["authorization"] == ["Bearer vertex-token"]
+        assert req_struct.headers["anthropic-beta"] == ["structured-outputs-2025-11-13"]
+        refute Map.has_key?(req_struct.headers, "x-api-key")
+        refute Map.has_key?(req_struct.headers, "anthropic-version")
+
+        refute Map.has_key?(req_struct.options.json, :model)
+        assert %{anthropic_version: "vertex-2023-10-16", stream: false} = req_struct.options.json
+      end)
+
+      model =
+        ChatAnthropic.new!(%{
+          stream: false,
+          model: @vertex_test_model,
+          api_key: "anthropic-key",
+          vertex: vertex
+        })
+
+      ChatAnthropic.call(model, "prompt", [])
+    end
+
+    test "call/3 returns an authentication error when the access_token function raises" do
+      vertex = %{project_id: "my-project", access_token: fn -> raise "metadata server down" end}
+      model = ChatAnthropic.new!(%{model: @vertex_test_model, vertex: vertex})
+
+      assert {:error, %LangChainError{type: "authentication_error", message: message}} =
+               ChatAnthropic.call(model, "prompt", [])
+
+      assert message == "Failed to get the Vertex AI access token: metadata server down"
+    end
+
+    test "do_process_response/2 reads a streamed Google Cloud error", %{vertex: vertex} do
+      model = ChatAnthropic.new!(%{model: @vertex_test_model, stream: true, vertex: vertex})
+
+      not_found = [
+        %{
+          "error" => %{
+            "code" => 404,
+            "message" => "Publisher model `claude-does-not-exist` was not found",
+            "status" => "NOT_FOUND"
+          }
+        }
+      ]
+
+      assert {:error,
+              %LangChainError{
+                type: nil,
+                message: "Publisher model `claude-does-not-exist` was not found"
+              }} = ChatAnthropic.do_process_response(model, not_found)
+    end
+
+    test "do_process_response/2 reads a streamed Google Cloud quota error as a rate limit",
+         %{vertex: vertex} do
+      model = ChatAnthropic.new!(%{model: @vertex_test_model, stream: true, vertex: vertex})
+
+      quota_exceeded = [
+        %{
+          "error" => %{
+            "code" => 429,
+            "message" => "Quota exceeded for aiplatform.googleapis.com",
+            "status" => "RESOURCE_EXHAUSTED"
+          }
+        }
+      ]
+
+      assert {:error, %LangChainError{type: "rate_limit_exceeded"} = error} =
+               ChatAnthropic.do_process_response(model, quota_exceeded)
+
+      assert error.message == "Quota exceeded for aiplatform.googleapis.com"
+      assert ChatAnthropic.retry_on_fallback?(error)
+    end
+
+    test "do_process_response/2 reads a Google Cloud unavailable error as overloaded",
+         %{vertex: vertex} do
+      model = ChatAnthropic.new!(%{model: @vertex_test_model, vertex: vertex})
+
+      unavailable = %{
+        "error" => %{
+          "code" => 503,
+          "message" => "The service is currently unavailable.",
+          "status" => "UNAVAILABLE"
+        }
+      }
+
+      assert {:error, %LangChainError{type: "overloaded"} = error} =
+               ChatAnthropic.do_process_response(model, unavailable)
+
+      assert error.message == "The service is currently unavailable."
+      assert ChatAnthropic.retry_on_fallback?(error)
+    end
+
+    test "do_process_response/2 reads a streamed Google Cloud deadline error as a timeout",
+         %{vertex: vertex} do
+      model = ChatAnthropic.new!(%{model: @vertex_test_model, stream: true, vertex: vertex})
+
+      deadline_exceeded = [
+        %{
+          "error" => %{
+            "code" => 504,
+            "message" => "Deadline expired before operation could complete.",
+            "status" => "DEADLINE_EXCEEDED"
+          }
+        }
+      ]
+
+      assert {:error, %LangChainError{type: "timeout"} = error} =
+               ChatAnthropic.do_process_response(model, deadline_exceeded)
+
+      assert error.message == "Deadline expired before operation could complete."
+      assert ChatAnthropic.retry_on_fallback?(error)
     end
   end
 
