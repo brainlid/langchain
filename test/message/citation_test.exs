@@ -85,10 +85,11 @@ defmodule LangChain.Message.CitationTest do
       assert Citation.source_urls(citations) == ["https://a.com", "https://b.com"]
     end
 
-    test "filters out nil URLs" do
+    test "filters out nil URLs and citations without source" do
       citations = [
         web_citation("https://a.com"),
-        doc_citation("doc_1")
+        doc_citation("doc_1"),
+        Citation.new!(%{cited_text: "raw fallback"})
       ]
 
       assert Citation.source_urls(citations) == ["https://a.com"]

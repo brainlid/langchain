@@ -1897,6 +1897,153 @@ defmodule LangChain.ChatModels.ChatAnthropicTest do
       assert citation.metadata["end_block_index"] == 2
     end
 
+    test "handles receiving a non-streaming response with web_search_result_location citations",
+         %{
+           model: model
+         } do
+      response = %{
+        "id" => "msg_web_1",
+        "type" => "message",
+        "role" => "assistant",
+        "stop_reason" => "end_turn",
+        "usage" => %{
+          "input_tokens" => 120,
+          "output_tokens" => 60,
+          "server_tool_use" => %{"web_search_requests" => 1}
+        },
+        "content" => [
+          %{
+            "type" => "server_tool_use",
+            "id" => "srvtoolu_01",
+            "name" => "web_search",
+            "input" => %{"query" => "eiffel tower height"}
+          },
+          %{
+            "type" => "web_search_tool_result",
+            "tool_use_id" => "srvtoolu_01",
+            "content" => [
+              %{
+                "type" => "web_search_result",
+                "url" => "https://example.com/eiffel-tower",
+                "title" => "Eiffel Tower",
+                "encrypted_content" => "enc_abc"
+              }
+            ]
+          },
+          %{
+            "type" => "text",
+            "text" => "The Eiffel Tower is 330 metres tall.",
+            "citations" => [
+              %{
+                "type" => "web_search_result_location",
+                "url" => "https://example.com/eiffel-tower",
+                "title" => "Eiffel Tower",
+                "encrypted_index" => "Eo8BCioI...",
+                "cited_text" => "The tower is 330 metres (1,083 ft) tall."
+              },
+              %{
+                "type" => "web_search_result_location",
+                "url" => "https://example.com/untitled",
+                "title" => nil,
+                "encrypted_index" => "Eo8BCioJ...",
+                "cited_text" => "It was completed in 1889."
+              }
+            ]
+          }
+        ]
+      }
+
+      assert %Message{} = msg = ChatAnthropic.do_process_response(model, response)
+      assert [server_use, search_result, text_part] = msg.content
+      assert server_use.type == :provider_item
+      assert search_result.type == :provider_item
+      assert text_part.type == :text
+
+      assert [%Citation{} = citation1, %Citation{} = citation2] = text_part.citations
+      assert citation1.cited_text == "The tower is 330 metres (1,083 ft) tall."
+      assert citation1.source.type == :web
+      assert citation1.source.url == "https://example.com/eiffel-tower"
+      assert citation1.source.title == "Eiffel Tower"
+      assert citation1.metadata["provider_type"] == "web_search_result_location"
+      assert citation1.metadata["encrypted_index"] == "Eo8BCioI..."
+
+      assert citation2.source.type == :web
+      assert citation2.source.url == "https://example.com/untitled"
+      assert is_nil(citation2.source.title)
+      assert citation2.metadata["encrypted_index"] == "Eo8BCioJ..."
+
+      assert Citation.source_urls(Message.all_citations(msg)) == [
+               "https://example.com/eiffel-tower",
+               "https://example.com/untitled"
+             ]
+    end
+
+    test "preserves unknown Anthropic citation types without crashing", %{model: model} do
+      raw_citation = %{
+        "type" => "future_location_type",
+        "cited_text" => "Future snippet",
+        "custom_field" => "abc"
+      }
+
+      response = %{
+        "id" => "msg_unknown_1",
+        "type" => "message",
+        "role" => "assistant",
+        "stop_reason" => "end_turn",
+        "usage" => %{"input_tokens" => 50, "output_tokens" => 20},
+        "content" => [
+          %{
+            "type" => "text",
+            "text" => "Future citation text",
+            "citations" => [raw_citation]
+          }
+        ]
+      }
+
+      {result, log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          ChatAnthropic.do_process_response(model, response)
+        end)
+
+      assert log =~ "Unknown Anthropic citation type: future_location_type"
+      assert %Message{content: [part]} = result
+      assert [%Citation{} = citation] = part.citations
+      assert citation.cited_text == "Future snippet"
+      assert is_nil(citation.source)
+
+      assert citation.metadata == %{
+               "provider_type" => "future_location_type",
+               "raw" => raw_citation
+             }
+    end
+
+    test "handles receiving a streaming citations_delta with web_search_result_location", %{
+      model: model
+    } do
+      delta_event = %{
+        "type" => "content_block_delta",
+        "index" => 0,
+        "delta" => %{
+          "type" => "citations_delta",
+          "citation" => %{
+            "type" => "web_search_result_location",
+            "url" => "https://example.com/a",
+            "title" => "Example A",
+            "encrypted_index" => "enc_stream_1",
+            "cited_text" => "The sky is blue."
+          }
+        }
+      }
+
+      assert %MessageDelta{} = delta = ChatAnthropic.do_process_response(model, delta_event)
+      assert [%Citation{} = citation] = delta.content.citations
+      assert citation.source.type == :web
+      assert citation.source.url == "https://example.com/a"
+      assert citation.source.title == "Example A"
+      assert citation.metadata["provider_type"] == "web_search_result_location"
+      assert citation.metadata["encrypted_index"] == "enc_stream_1"
+    end
+
     test "handles receiving multiple text blocks with mixed citations", %{model: model} do
       response = %{
         "id" => "msg_126",
@@ -3593,6 +3740,116 @@ data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text
       assert api_citation["type"] == "char_location"
       assert api_citation["cited_text"] == "The sky is blue."
       assert api_citation["document_index"] == 0
+    end
+
+    test "round-trips web_search_result_location citations through content_part_for_api" do
+      citation =
+        Citation.new!(%{
+          cited_text: "The tower is 330 metres (1,083 ft) tall.",
+          source: %{
+            type: :web,
+            title: "Eiffel Tower",
+            url: "https://example.com/eiffel-tower"
+          },
+          metadata: %{
+            "provider_type" => "web_search_result_location",
+            "encrypted_index" => "Eo8BCioI..."
+          }
+        })
+
+      part = %{ContentPart.text!("The tower is 330 metres tall.") | citations: [citation]}
+      result = ChatAnthropic.content_part_for_api(part)
+
+      assert result == %{
+               "type" => "text",
+               "text" => "The tower is 330 metres tall.",
+               "citations" => [
+                 %{
+                   "type" => "web_search_result_location",
+                   "cited_text" => "The tower is 330 metres (1,083 ft) tall.",
+                   "url" => "https://example.com/eiffel-tower",
+                   "title" => "Eiffel Tower",
+                   "encrypted_index" => "Eo8BCioI..."
+                 }
+               ]
+             }
+    end
+
+    test "round-trips unknown Anthropic citations from raw metadata" do
+      raw = %{
+        "type" => "future_location_type",
+        "cited_text" => "Future snippet",
+        "custom_field" => "abc"
+      }
+
+      citation =
+        Citation.new!(%{
+          cited_text: "Future snippet",
+          metadata: %{"provider_type" => "future_location_type", "raw" => raw}
+        })
+
+      part = %{ContentPart.text!("Future text") | citations: [citation]}
+      result = ChatAnthropic.content_part_for_api(part)
+
+      assert result["citations"] == [raw]
+    end
+
+    test "sends a parsed web search response back exactly as received" do
+      content = [
+        %{"type" => "text", "text" => "I'll search for the height of the Eiffel Tower."},
+        %{
+          "type" => "server_tool_use",
+          "id" => "srvtoolu_01",
+          "name" => "web_search",
+          "input" => %{"query" => "eiffel tower height"}
+        },
+        %{
+          "type" => "web_search_tool_result",
+          "tool_use_id" => "srvtoolu_01",
+          "content" => [
+            %{
+              "type" => "web_search_result",
+              "url" => "https://example.com/eiffel-tower",
+              "title" => "Eiffel Tower",
+              "encrypted_content" => "enc_abc",
+              "page_age" => "May 1, 2026"
+            }
+          ]
+        },
+        %{
+          "type" => "text",
+          "text" => "The Eiffel Tower is 330 metres tall.",
+          "citations" => [
+            %{
+              "type" => "web_search_result_location",
+              "url" => "https://example.com/eiffel-tower",
+              "title" => "Eiffel Tower",
+              "encrypted_index" => "Eo8BCioI...",
+              "cited_text" => "The tower is 330 metres (1,083 ft) tall."
+            },
+            %{
+              "type" => "web_search_result_location",
+              "url" => "https://example.com/untitled",
+              "title" => nil,
+              "encrypted_index" => "Eo8BCioJ...",
+              "cited_text" => "It was completed in 1889."
+            }
+          ]
+        }
+      ]
+
+      response = %{
+        "id" => "msg_web_roundtrip",
+        "type" => "message",
+        "role" => "assistant",
+        "stop_reason" => "end_turn",
+        "usage" => %{"input_tokens" => 120, "output_tokens" => 60},
+        "content" => content
+      }
+
+      msg = ChatAnthropic.do_process_response(ChatAnthropic.new!(%{stream: false}), response)
+
+      assert ChatAnthropic.message_for_api(msg) == %{"role" => "assistant", "content" => content}
     end
 
     test "raises LangChainError (not KeyError) when :media option is missing for base64 image" do
