@@ -39,7 +39,7 @@ defmodule LangChain.Chains.SummarizeConversationChain do
   an updated chain with summarized contents.
 
 
-      {:ok, summarized_chain} =
+      summarized_chain =
         %{
           llm: ChatOpenAI.new!(%{model: "gpt-4o-mini", stream: false}),
           keep_count: 2,
@@ -58,14 +58,14 @@ defmodule LangChain.Chains.SummarizeConversationChain do
           api_key: System.fetch_env!("AZURE_OPENAI_KEY")
         })
 
-      {:ok, summarized_chain} =
+      summarized_chain =
         %{
           llm: ChatOpenAI.new!(%{model: "gpt-4o-mini", stream: false}),
           keep_count: 2,
           threshold_count: 6
         }
         |> SummarizeConversationChain.new!()
-        |> SummarizeConversationChain.evaluate(chain_to_summarize, with_fallbacks: [fallback_llm])
+        |> SummarizeConversationChain.summarize(chain_to_summarize, with_fallbacks: [fallback_llm])
 
   ## Callbacks
 
@@ -90,8 +90,8 @@ defmodule LangChain.Chains.SummarizeConversationChain do
   internally run `LLMChain`. Callback handlers receive that chain, so they can
   read it to attribute the run, for instance to the conversation or request
   that triggered the summary. The OpenTelemetry integration reads it too:
-  `:conversation_id`, `:agent_name` and `:agent_id` set here land on the
-  run's chain span, and `:otel_attributes` also reach the `chat` spans nested
+  `:agent_name` and `:agent_id` set here land on the run's chain span, and
+  `:conversation_id` and `:otel_attributes` also reach the `chat` span nested
   under it. Defaults to `nil`.
 
       %{
