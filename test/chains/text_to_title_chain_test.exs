@@ -107,6 +107,45 @@ defmodule LangChain.Chains.TextToTitleChainTest do
       assert [] == title_chain.callbacks
     end
 
+    test "sets custom_context on the internally run LLMChain", %{
+      llm: llm,
+      input_text: input_text
+    } do
+      test_pid = self()
+
+      handler = %{
+        on_message_processed: fn chain, _message ->
+          send(test_pid, {:custom_context, chain.custom_context})
+        end
+      }
+
+      expect(ChatOpenAI, :call, fn _model, _messages, _tools ->
+        {:ok, [Message.new_assistant!("Summarized Title")]}
+      end)
+
+      assert {:ok, %LLMChain{custom_context: %{conversation_id: "conv-1", request_seq: 3}}} =
+               %{
+                 llm: llm,
+                 input_text: input_text,
+                 callbacks: [handler],
+                 custom_context: %{conversation_id: "conv-1", request_seq: 3}
+               }
+               |> TextToTitleChain.new!()
+               |> TextToTitleChain.run()
+
+      assert_received {:custom_context, %{conversation_id: "conv-1", request_seq: 3}}
+    end
+
+    test "custom_context defaults to nil", %{title_chain: title_chain} do
+      assert title_chain.custom_context == nil
+
+      expect(ChatOpenAI, :call, fn _model, _messages, _tools ->
+        {:ok, [Message.new_assistant!("Summarized Title")]}
+      end)
+
+      assert {:ok, %LLMChain{custom_context: nil}} = TextToTitleChain.run(title_chain)
+    end
+
     test "uses override_system_prompt", %{llm: llm} do
       fake_message = Message.new_assistant!("Summarized Title")
 
@@ -150,6 +189,39 @@ defmodule LangChain.Chains.TextToTitleChainTest do
       end)
 
       assert fallback_title == TextToTitleChain.evaluate(title_chain)
+    end
+
+    test "keeps custom_context when a fallback model runs", %{input_text: input_text} do
+      test_pid = self()
+
+      handler = %{
+        on_message_processed: fn chain, _message ->
+          send(test_pid, {:custom_context, chain.custom_context})
+        end
+      }
+
+      stub(ChatOpenAI, :call, fn
+        %ChatOpenAI{model: "primary-model"}, _messages, _tools ->
+          {:error, LangChainError.exception(type: "rate_limited", message: "Rate limited")}
+
+        %ChatOpenAI{model: "fallback-model"}, _messages, _tools ->
+          {:ok, [Message.new_assistant!("Fallback Title")]}
+      end)
+
+      primary = ChatOpenAI.new!(%{model: "primary-model", stream: false})
+      fallback = ChatOpenAI.new!(%{model: "fallback-model", stream: false})
+
+      assert "Fallback Title" ==
+               %{
+                 llm: primary,
+                 input_text: input_text,
+                 callbacks: [handler],
+                 custom_context: %{conversation_id: "conv-1", request_seq: 3}
+               }
+               |> TextToTitleChain.new!()
+               |> TextToTitleChain.evaluate(with_fallbacks: [fallback])
+
+      assert_received {:custom_context, %{conversation_id: "conv-1", request_seq: 3}}
     end
 
     @tag live_call: true, live_open_ai: true
