@@ -113,8 +113,8 @@ defmodule LangChain.ChatModels.ChatAnthropic do
   Anthropic Claude is also available on [Google Cloud Vertex AI](https://platform.claude.com/docs/en/build-with-claude/claude-models-on-google-cloud/google-managed).
   Enable the model in the Vertex AI Model Garden of your Google Cloud project,
   then configure `ChatAnthropic` with a `vertex` map. Refer to
-  `LangChain.Utils.VertexConfig` for the settings and for keeping the access
-  token fresh.
+  `LangChain.Utils.AnthropicVertexConfig` for the settings and for keeping the
+  access token fresh.
 
       ChatAnthropic.new!(%{
         model: "claude-haiku-5-5",
@@ -698,7 +698,7 @@ defmodule LangChain.ChatModels.ChatAnthropic do
   alias LangChain.Callbacks
   alias LangChain.Utils.BedrockStreamDecoder
   alias LangChain.Utils.BedrockConfig
-  alias LangChain.Utils.VertexConfig
+  alias LangChain.Utils.AnthropicVertexConfig
 
   @behaviour ChatModel
 
@@ -731,7 +731,7 @@ defmodule LangChain.ChatModels.ChatAnthropic do
     embeds_one :bedrock, BedrockConfig
 
     # Configuration for Google Cloud Vertex AI. Configure this instead of endpoint & api_key if you want to use Vertex AI.
-    embeds_one :vertex, VertexConfig
+    embeds_one :vertex, AnthropicVertexConfig
 
     # API key for Anthropic. If not set, will use global api key. Allows for usage
     # of a different API key per-call if desired. For instance, allowing a
@@ -989,7 +989,7 @@ defmodule LangChain.ChatModels.ChatAnthropic do
   # Vertex AI expects the model in the URL, not the body, and still requires stream in the body.
   defp maybe_transform_for_vertex(body, nil), do: body
 
-  defp maybe_transform_for_vertex(body, %VertexConfig{} = vertex) do
+  defp maybe_transform_for_vertex(body, %AnthropicVertexConfig{} = vertex) do
     body
     |> Map.put(:anthropic_version, vertex.anthropic_version)
     |> Map.delete(:model)
@@ -1468,10 +1468,13 @@ defmodule LangChain.ChatModels.ChatAnthropic do
   end
 
   # Vertex reads the API version from the body, not from an `anthropic-version` header.
-  defp headers(%ChatAnthropic{vertex: %VertexConfig{} = vertex, beta_headers: beta_headers}) do
+  defp headers(%ChatAnthropic{
+         vertex: %AnthropicVertexConfig{} = vertex,
+         beta_headers: beta_headers
+       }) do
     %{
       "content-type" => "application/json",
-      "authorization" => VertexConfig.authorization(vertex)
+      "authorization" => AnthropicVertexConfig.authorization(vertex)
     }
     |> Utils.conditionally_add_to_map(
       "anthropic-beta",
@@ -1513,8 +1516,8 @@ defmodule LangChain.ChatModels.ChatAnthropic do
   defp maybe_put_api_key(headers, api_key, false),
     do: Map.put(headers, "x-api-key", get_api_key(api_key))
 
-  defp url(%ChatAnthropic{vertex: %VertexConfig{} = vertex, stream: stream} = anthropic) do
-    VertexConfig.url(vertex, model: anthropic.model, stream: stream)
+  defp url(%ChatAnthropic{vertex: %AnthropicVertexConfig{} = vertex, stream: stream} = anthropic) do
+    AnthropicVertexConfig.url(vertex, model: anthropic.model, stream: stream)
   end
 
   defp url(%ChatAnthropic{bedrock: nil, vertex: nil} = anthropic) do
@@ -1782,7 +1785,7 @@ defmodule LangChain.ChatModels.ChatAnthropic do
   # Errors from Google Cloud itself (unknown model, quota, permission) arrive on
   # `:streamRawPredict` as a list with one error.
   def do_process_response(
-        %ChatAnthropic{vertex: %VertexConfig{}} = model,
+        %ChatAnthropic{vertex: %AnthropicVertexConfig{}} = model,
         [%{"error" => _} = error]
       ) do
     do_process_response(model, error)
@@ -1791,7 +1794,7 @@ defmodule LangChain.ChatModels.ChatAnthropic do
   # Google Cloud names its errors in `status`, without the `type` that `retry_on_fallback?/1` reads.
   # Only a streamed 429 gets here, a non-streamed one is matched by its HTTP status.
   def do_process_response(
-        %ChatAnthropic{vertex: %VertexConfig{}},
+        %ChatAnthropic{vertex: %AnthropicVertexConfig{}},
         %{"error" => %{"status" => "RESOURCE_EXHAUSTED", "message" => message}} = response
       ) do
     {:error,
@@ -1799,14 +1802,14 @@ defmodule LangChain.ChatModels.ChatAnthropic do
   end
 
   def do_process_response(
-        %ChatAnthropic{vertex: %VertexConfig{}},
+        %ChatAnthropic{vertex: %AnthropicVertexConfig{}},
         %{"error" => %{"status" => "UNAVAILABLE", "message" => message}} = response
       ) do
     {:error, LangChainError.exception(type: "overloaded", message: message, original: response)}
   end
 
   def do_process_response(
-        %ChatAnthropic{vertex: %VertexConfig{}},
+        %ChatAnthropic{vertex: %AnthropicVertexConfig{}},
         %{"error" => %{"status" => "DEADLINE_EXCEEDED", "message" => message}} = response
       ) do
     {:error, LangChainError.exception(type: "timeout", message: message, original: response)}

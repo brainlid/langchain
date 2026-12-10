@@ -1,4 +1,4 @@
-defmodule LangChain.Utils.VertexConfig do
+defmodule LangChain.Utils.AnthropicVertexConfig do
   @moduledoc """
   Configuration for Anthropic Claude models on Google Cloud Vertex AI.
 
@@ -42,7 +42,7 @@ defmodule LangChain.Utils.VertexConfig do
     field :anthropic_version, :string, default: "vertex-2023-10-16"
   end
 
-  @type t :: %VertexConfig{}
+  @type t :: %AnthropicVertexConfig{}
 
   @create_fields [:access_token, :project_id, :region, :anthropic_version]
   @required_fields @create_fields
@@ -64,7 +64,10 @@ defmodule LangChain.Utils.VertexConfig do
   Builds the Vertex AI endpoint URL for a model. Streamed requests go to
   `:streamRawPredict`, the rest to `:rawPredict`.
   """
-  def url(%VertexConfig{project_id: project_id, region: region}, model: model, stream: stream) do
+  def url(%AnthropicVertexConfig{project_id: project_id, region: region},
+        model: model,
+        stream: stream
+      ) do
     "https://#{host(region)}/v1/projects/#{project_id}/locations/#{region}" <>
       "/publishers/anthropic/models/#{model}:#{action(stream: stream)}"
   end
@@ -76,7 +79,7 @@ defmodule LangChain.Utils.VertexConfig do
   Raises a `LangChainError` of type `"authentication_error"` when the function
   raises or does not return a non-empty string.
   """
-  def authorization(%VertexConfig{access_token: access_token}) do
+  def authorization(%AnthropicVertexConfig{access_token: access_token}) do
     token =
       try do
         access_token.()

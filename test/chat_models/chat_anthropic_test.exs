@@ -17,7 +17,7 @@ defmodule LangChain.ChatModels.ChatAnthropicTest do
   alias LangChain.BedrockHelpers
   alias LangChain.LangChainError
   alias LangChain.Utils.BedrockStreamDecoder
-  alias LangChain.Utils.VertexConfig
+  alias LangChain.Utils.AnthropicVertexConfig
 
   @test_model "claude-haiku-4-5"
   @sonnet "claude-sonnet-4-6"
@@ -4631,10 +4631,10 @@ data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text
     end
 
     test "new/1 accepts a vertex config with the defaults", %{vertex: vertex} do
-      assert {:ok, %ChatAnthropic{vertex: %VertexConfig{} = config}} =
+      assert {:ok, %ChatAnthropic{vertex: %AnthropicVertexConfig{} = config}} =
                ChatAnthropic.new(%{model: @vertex_test_model, vertex: vertex})
 
-      assert %VertexConfig{project_id: "my-project", region: "global"} = config
+      assert %AnthropicVertexConfig{project_id: "my-project", region: "global"} = config
     end
 
     test "new/1 rejects vertex together with bedrock", %{vertex: vertex} do
