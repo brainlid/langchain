@@ -108,6 +108,21 @@ defmodule LangChain.Chains.DataExtractionChain do
       ]
       |> FunctionParam.to_parameters_schema()
 
+  ## Custom Context
+
+  Pass `:custom_context` to set the `custom_context` of the internally run
+  `LLMChain`. Callback handlers receive that chain, so they can read it to
+  attribute the run, for instance to the conversation or request the data was
+  extracted for. The OpenTelemetry integration reads it too:
+  `:conversation_id`, `:agent_name` and `:agent_id` set here land on the
+  run's chain span, and `:otel_attributes` also reach the `chat` spans nested
+  under it. Defaults to `nil`.
+
+      LangChain.Chains.DataExtractionChain.run(chat, schema_parameters, data_prompt,
+        callbacks: [%{on_llm_token_usage: &record_usage/2}],
+        custom_context: %{conversation_id: conversation_id}
+      )
+
   """
   use Ecto.Schema
   require Logger
@@ -165,10 +180,8 @@ Passage:
     internally run `LLMChain`. See `LangChain.Chains.ChainCallbacks` for the
     available events. Defaults to `[]`.
   - `:custom_context` - set as the `custom_context` of the internally run
-    `LLMChain`. Callback handlers receive that chain, so they can read it to
-    attribute the run, and the OpenTelemetry integration applies its
-    `:conversation_id`, `:agent_name`, `:agent_id` and `:otel_attributes` to
-    the run's spans. Defaults to `nil`.
+    `LLMChain`. See "Custom Context" in the module documentation. Defaults to
+    `nil`.
   """
   @spec run_chain(ChatOpenAI.t(), json_schema :: map(), prompt :: [any()], opts :: Keyword.t()) ::
           {:ok, LLMChain.t()} | {:error, LLMChain.t(), LangChainError.t()}
