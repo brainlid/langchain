@@ -61,8 +61,8 @@ defmodule LangChain.Chains.RoutingChain do
   internally run `LLMChain`. Callback handlers receive that chain, so they can
   read it to attribute the run, for instance to the conversation or request
   being routed. The OpenTelemetry integration reads it too:
-  `:conversation_id`, `:agent_name` and `:agent_id` set here land on the
-  run's chain span, and `:otel_attributes` also reach the `chat` spans nested
+  `:agent_name` and `:agent_id` set here land on the run's chain span, and
+  `:conversation_id` and `:otel_attributes` also reach the `chat` span nested
   under it. Defaults to `nil`.
 
       RoutingChain.new!(%{
