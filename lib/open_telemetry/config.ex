@@ -22,9 +22,9 @@ defmodule LangChain.OpenTelemetry.Config do
       histograms directly. Defaults to `true`. See `LangChain.OpenTelemetry.MetricsHandler`.
 
     * `:inherit_attributes` - When `true`, attributes supplied via
-      `custom_context[:otel_attributes]` on a chain are inherited by the `chat` and
-      `execute_tool` spans nested under it, instead of landing only on the chain span.
-      Defaults to `true`.
+      `custom_context[:otel_attributes]` on a chain, and the chain's
+      `gen_ai.conversation.id`, are inherited by the `chat` and `execute_tool` spans
+      nested under it, instead of landing only on the chain span. Defaults to `true`.
 
       This is what gets application context (user, tenant, feature) onto the LLM span,
       which carries no `custom_context` of its own. Inherited values always lose to

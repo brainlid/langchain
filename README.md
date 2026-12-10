@@ -123,6 +123,7 @@ A list of models to use:
 
 - [Anthropic Claude models](https://docs.anthropic.com/en/docs/about-claude/models)
 - [Anthropic models on AWS Bedrock](https://docs.anthropic.com/en/api/claude-on-amazon-bedrock#accessing-bedrock)
+- [Anthropic models on Google Cloud Vertex AI](https://platform.claude.com/docs/en/build-with-claude/claude-models-on-google-cloud/google-managed)
 - [OpenAI models](https://platform.openai.com/docs/models)
 - [OpenAI models on Azure](https://learn.microsoft.com/en-us/azure/ai-services/openai/concepts/models)
 - [xAI Grok models](https://docs.x.ai/docs/models)

@@ -323,6 +323,79 @@ defmodule LangChain.Chains.SummarizeConversationChainTest do
     end
   end
 
+  describe "custom_context" do
+    test "is set on the internally run LLMChain", %{llm_anthropic: llm} do
+      test_pid = self()
+
+      handler = %{
+        on_message_processed: fn chain, _message ->
+          send(test_pid, {:custom_context, chain.custom_context})
+        end
+      }
+
+      expect(ChatAnthropic, :call, fn _model, _messages, _tools ->
+        {:ok, [Message.new_assistant!("- Fake summary")]}
+      end)
+
+      summarizer =
+        SummarizeConversationChain.new!(%{
+          llm: llm,
+          keep_count: 2,
+          threshold_count: 6,
+          callbacks: [handler],
+          custom_context: %{conversation_id: "conv-1", request_seq: 3}
+        })
+
+      assert {:ok, %LLMChain{custom_context: %{conversation_id: "conv-1", request_seq: 3}}} =
+               SummarizeConversationChain.run(summarizer, "text to summarize")
+
+      assert_received {:custom_context, %{conversation_id: "conv-1", request_seq: 3}}
+    end
+
+    test "defaults to nil", %{summarizer: summarizer} do
+      assert summarizer.custom_context == nil
+    end
+
+    test "summarize/3 uses the summarizer's custom_context, not the summarized chain's", %{
+      llm_anthropic: llm
+    } do
+      test_pid = self()
+
+      handler = %{
+        on_message_processed: fn chain, _message ->
+          send(test_pid, {:custom_context, chain.custom_context})
+        end
+      }
+
+      expect(ChatAnthropic, :call, fn _model, _messages, _tools ->
+        {:ok, [Message.new_assistant!("- Fake summary")]}
+      end)
+
+      summarizer =
+        SummarizeConversationChain.new!(%{
+          llm: llm,
+          keep_count: 2,
+          threshold_count: 6,
+          callbacks: [handler],
+          custom_context: %{conversation_id: "conv-1", request_seq: 3}
+        })
+
+      to_summarize =
+        %{llm: llm, custom_context: %{conversation_id: "other", mode_state: %{run_count: 4}}}
+        |> LLMChain.new!()
+        |> LLMChain.add_messages(
+          Enum.flat_map(1..4, fn n ->
+            [Message.new_user!("Question #{n}"), Message.new_assistant!("Answer #{n}")]
+          end)
+        )
+
+      assert %LLMChain{custom_context: %{conversation_id: "other"}} =
+               SummarizeConversationChain.summarize(summarizer, to_summarize)
+
+      assert_received {:custom_context, %{conversation_id: "conv-1", request_seq: 3}}
+    end
+  end
+
   describe "run/2" do
     @tag live_call: true, live_anthropic: true
     test "runs the summarizer chain to create summary", %{llm_anthropic: llm, chain: chain} do

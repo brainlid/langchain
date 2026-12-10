@@ -39,7 +39,7 @@ defmodule LangChain.Chains.SummarizeConversationChain do
   an updated chain with summarized contents.
 
 
-      {:ok, summarized_chain} =
+      summarized_chain =
         %{
           llm: ChatOpenAI.new!(%{model: "gpt-4o-mini", stream: false}),
           keep_count: 2,
@@ -58,14 +58,14 @@ defmodule LangChain.Chains.SummarizeConversationChain do
           api_key: System.fetch_env!("AZURE_OPENAI_KEY")
         })
 
-      {:ok, summarized_chain} =
+      summarized_chain =
         %{
           llm: ChatOpenAI.new!(%{model: "gpt-4o-mini", stream: false}),
           keep_count: 2,
           threshold_count: 6
         }
         |> SummarizeConversationChain.new!()
-        |> SummarizeConversationChain.evaluate(chain_to_summarize, with_fallbacks: [fallback_llm])
+        |> SummarizeConversationChain.summarize(chain_to_summarize, with_fallbacks: [fallback_llm])
 
   ## Callbacks
 
@@ -84,6 +84,27 @@ defmodule LangChain.Chains.SummarizeConversationChain do
   Handlers are registered on the internally run `LLMChain`, so the full set of
   `LangChain.Chains.ChainCallbacks` events is available.
 
+  ## Custom Context
+
+  The `custom_context` given here becomes the `custom_context` of the
+  internally run `LLMChain`. Callback handlers receive that chain, so they can
+  read it to attribute the run, for instance to the conversation or request
+  that triggered the summary. The OpenTelemetry integration reads it too:
+  `:agent_name` and `:agent_id` set here land on the run's chain span, and
+  `:conversation_id` and `:otel_attributes` also reach the `chat` span nested
+  under it. Defaults to `nil`.
+
+      %{
+        llm: ChatOpenAI.new!(%{model: "gpt-4o-mini", stream: false}),
+        keep_count: 2,
+        threshold_count: 6,
+        callbacks: [%{on_llm_token_usage: &record_usage/2}],
+        custom_context: %{conversation_id: conversation_id}
+      }
+      |> SummarizeConversationChain.new!()
+
+  `summarize/3` uses this field too. It does not copy the `custom_context` of
+  the chain being summarized, which usually describes a different run.
   """
   use Ecto.Schema
   import Ecto.Changeset
@@ -110,6 +131,8 @@ defmodule LangChain.Chains.SummarizeConversationChain do
     field :verbose, :boolean, default: false
     # A list of maps for callback handlers, applied to the internally run LLMChain
     field :callbacks, {:array, :map}, default: []
+    # Set as the `custom_context` of the internally run LLMChain
+    field :custom_context, :any, virtual: true
   end
 
   @type t :: %SummarizeConversationChain{}
@@ -121,7 +144,8 @@ defmodule LangChain.Chains.SummarizeConversationChain do
     :override_system_prompt,
     :messages,
     :verbose,
-    :callbacks
+    :callbacks,
+    :custom_context
   ]
   @required_fields [:llm, :keep_count, :threshold_count]
 
@@ -213,7 +237,8 @@ defmodule LangChain.Chains.SummarizeConversationChain do
       llm: summarizer.llm,
       stream: false,
       verbose: summarizer.verbose,
-      callbacks: summarizer.callbacks
+      callbacks: summarizer.callbacks,
+      custom_context: summarizer.custom_context
     }
     |> LLMChain.new!()
     |> LLMChain.add_messages(messages)

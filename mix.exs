@@ -2,7 +2,7 @@ defmodule LangChain.MixProject do
   use Mix.Project
 
   @source_url "https://github.com/brainlid/langchain"
-  @version "0.15.7"
+  @version "0.16.1"
 
   def project do
     [
@@ -103,7 +103,11 @@ defmodule LangChain.MixProject do
       extra_section: "Guides",
       extras: extras(),
       groups_for_extras: [
-        Guides: ["guides/evaluation.md", "guides/observability.md"],
+        Guides: [
+          "guides/parsing_tool_arguments.md",
+          "guides/evaluation.md",
+          "guides/observability.md"
+        ],
         Notebooks: Path.wildcard("notebooks/*.livemd")
       ],
       groups_for_modules: [
@@ -206,6 +210,7 @@ defmodule LangChain.MixProject do
         Utils: [
           LangChain.Utils,
           LangChain.Utils.BedrockConfig,
+          LangChain.Utils.AnthropicVertexConfig,
           LangChain.Utils.ChatTemplates,
           LangChain.Utils.ChainResult,
           LangChain.Config,
@@ -221,6 +226,7 @@ defmodule LangChain.MixProject do
     [
       "README.md",
       "CHANGELOG.md",
+      "guides/parsing_tool_arguments.md",
       "guides/evaluation.md",
       "guides/observability.md",
       "notebooks/getting_started.livemd",

@@ -265,6 +265,68 @@ defmodule LangChain.Chains.DataExtractionChainTest do
     end
   end
 
+  describe "run_chain/4 :custom_context option" do
+    setup do
+      schema_parameters =
+        [FunctionParam.new!(%{name: "person_name", type: :string})]
+        |> FunctionParam.to_parameters_schema()
+
+      {:ok, chat} = ChatOpenAI.new(%{model: "gpt-4o-mini-2024-07-18", stream: false})
+
+      %{schema_parameters: schema_parameters, chat: chat}
+    end
+
+    test "is set on the internally run LLMChain", %{
+      schema_parameters: schema_parameters,
+      chat: chat
+    } do
+      test_pid = self()
+
+      handler = %{
+        on_message_processed: fn chain, _message ->
+          send(test_pid, {:custom_context, chain.custom_context})
+        end
+      }
+
+      expect(ChatOpenAI, :call, fn _model, _messages, _tools -> {:ok, [extraction_message()]} end)
+
+      assert {:ok, %LLMChain{custom_context: %{conversation_id: "conv-1", request_seq: 3}}} =
+               DataExtractionChain.run_chain(chat, schema_parameters, "Alex is here.",
+                 callbacks: [handler],
+                 custom_context: %{conversation_id: "conv-1", request_seq: 3}
+               )
+
+      assert_received {:custom_context, %{conversation_id: "conv-1", request_seq: 3}}
+    end
+
+    test "is also accepted by run/4", %{schema_parameters: schema_parameters, chat: chat} do
+      test_pid = self()
+
+      handler = %{
+        on_message_processed: fn chain, _message ->
+          send(test_pid, {:custom_context, chain.custom_context})
+        end
+      }
+
+      expect(ChatOpenAI, :call, fn _model, _messages, _tools -> {:ok, [extraction_message()]} end)
+
+      assert {:ok, [%{"person_name" => "Alex"}]} =
+               DataExtractionChain.run(chat, schema_parameters, "Alex is here.",
+                 callbacks: [handler],
+                 custom_context: %{conversation_id: "conv-1", request_seq: 3}
+               )
+
+      assert_received {:custom_context, %{conversation_id: "conv-1", request_seq: 3}}
+    end
+
+    test "defaults to nil", %{schema_parameters: schema_parameters, chat: chat} do
+      expect(ChatOpenAI, :call, fn _model, _messages, _tools -> {:ok, [extraction_message()]} end)
+
+      assert {:ok, %LLMChain{custom_context: nil}} =
+               DataExtractionChain.run_chain(chat, schema_parameters, "Alex is here.")
+    end
+  end
+
   describe "forcing the extraction call" do
     setup do
       schema_parameters =

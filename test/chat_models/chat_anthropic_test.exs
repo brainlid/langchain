@@ -17,11 +17,13 @@ defmodule LangChain.ChatModels.ChatAnthropicTest do
   alias LangChain.BedrockHelpers
   alias LangChain.LangChainError
   alias LangChain.Utils.BedrockStreamDecoder
+  alias LangChain.Utils.AnthropicVertexConfig
 
   @test_model "claude-haiku-4-5"
   @sonnet "claude-sonnet-4-6"
   @bedrock_test_model "us.anthropic.claude-haiku-4-5-20251001-v1:0"
-  @apis [:anthropic, :anthropic_bedrock]
+  @vertex_test_model "claude-haiku-5-5"
+  @apis [:anthropic, :anthropic_bedrock, :anthropic_vertex]
 
   defp hello_world(_args, _context) do
     "Hello world!"
@@ -29,6 +31,17 @@ defmodule LangChain.ChatModels.ChatAnthropicTest do
 
   defp api_config_for(:anthropic_bedrock) do
     %{bedrock: BedrockHelpers.bedrock_config(), model: @bedrock_test_model}
+  end
+
+  # The access token comes from `gcloud auth print-access-token`, as for the ChatVertexAI tests.
+  defp api_config_for(:anthropic_vertex) do
+    %{
+      vertex: %{
+        project_id: Application.fetch_env!(:langchain, :vertex_project_id),
+        access_token: fn -> Application.fetch_env!(:langchain, :vertex_ai_key) end
+      },
+      model: @vertex_test_model
+    }
   end
 
   defp api_config_for(:anthropic) do
@@ -1897,6 +1910,277 @@ defmodule LangChain.ChatModels.ChatAnthropicTest do
       assert citation.metadata["end_block_index"] == 2
     end
 
+    test "handles receiving a non-streaming response with web_search_result_location citations",
+         %{
+           model: model
+         } do
+      response = %{
+        "id" => "msg_web_1",
+        "type" => "message",
+        "role" => "assistant",
+        "stop_reason" => "end_turn",
+        "usage" => %{
+          "input_tokens" => 120,
+          "output_tokens" => 60,
+          "server_tool_use" => %{"web_search_requests" => 1}
+        },
+        "content" => [
+          %{
+            "type" => "server_tool_use",
+            "id" => "srvtoolu_01",
+            "name" => "web_search",
+            "input" => %{"query" => "eiffel tower height"}
+          },
+          %{
+            "type" => "web_search_tool_result",
+            "tool_use_id" => "srvtoolu_01",
+            "content" => [
+              %{
+                "type" => "web_search_result",
+                "url" => "https://example.com/eiffel-tower",
+                "title" => "Eiffel Tower",
+                "encrypted_content" => "enc_abc"
+              }
+            ]
+          },
+          %{
+            "type" => "text",
+            "text" => "The Eiffel Tower is 330 metres tall.",
+            "citations" => [
+              %{
+                "type" => "web_search_result_location",
+                "url" => "https://example.com/eiffel-tower",
+                "title" => "Eiffel Tower",
+                "encrypted_index" => "Eo8BCioI...",
+                "cited_text" => "The tower is 330 metres (1,083 ft) tall."
+              },
+              %{
+                "type" => "web_search_result_location",
+                "url" => "https://example.com/untitled",
+                "title" => nil,
+                "encrypted_index" => "Eo8BCioJ...",
+                "cited_text" => "It was completed in 1889."
+              }
+            ]
+          }
+        ]
+      }
+
+      assert %Message{} = msg = ChatAnthropic.do_process_response(model, response)
+      assert [server_use, search_result, text_part] = msg.content
+      assert server_use.type == :provider_item
+      assert search_result.type == :provider_item
+      assert text_part.type == :text
+
+      assert [%Citation{} = citation1, %Citation{} = citation2] = text_part.citations
+      assert citation1.cited_text == "The tower is 330 metres (1,083 ft) tall."
+      assert citation1.source.type == :web
+      assert citation1.source.url == "https://example.com/eiffel-tower"
+      assert citation1.source.title == "Eiffel Tower"
+      assert citation1.metadata["provider_type"] == "web_search_result_location"
+      assert citation1.metadata["encrypted_index"] == "Eo8BCioI..."
+
+      assert citation2.source.type == :web
+      assert citation2.source.url == "https://example.com/untitled"
+      assert is_nil(citation2.source.title)
+      assert citation2.metadata["encrypted_index"] == "Eo8BCioJ..."
+
+      assert Citation.source_urls(Message.all_citations(msg)) == [
+               "https://example.com/eiffel-tower",
+               "https://example.com/untitled"
+             ]
+    end
+
+    test "preserves unknown Anthropic citation types without crashing", %{model: model} do
+      raw_citation = %{
+        "type" => "future_location_type",
+        "cited_text" => "Future snippet",
+        "custom_field" => "abc"
+      }
+
+      response = %{
+        "id" => "msg_unknown_1",
+        "type" => "message",
+        "role" => "assistant",
+        "stop_reason" => "end_turn",
+        "usage" => %{"input_tokens" => 50, "output_tokens" => 20},
+        "content" => [
+          %{
+            "type" => "text",
+            "text" => "Future citation text",
+            "citations" => [raw_citation]
+          }
+        ]
+      }
+
+      {result, log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          ChatAnthropic.do_process_response(model, response)
+        end)
+
+      assert log =~ ~s(Unknown Anthropic citation type: "future_location_type")
+      assert %Message{content: [part]} = result
+      assert [%Citation{} = citation] = part.citations
+      assert citation.cited_text == "Future snippet"
+      assert is_nil(citation.source)
+
+      assert citation.metadata == %{
+               "provider_type" => "future_location_type",
+               "raw" => raw_citation
+             }
+    end
+
+    test "preserves a citation without a type as raw metadata", %{model: model} do
+      raw_citation = %{"cited_text" => "Untyped snippet", "custom_field" => "abc"}
+
+      response = %{
+        "id" => "msg_untyped_1",
+        "type" => "message",
+        "role" => "assistant",
+        "stop_reason" => "end_turn",
+        "usage" => %{"input_tokens" => 50, "output_tokens" => 20},
+        "content" => [
+          %{"type" => "text", "text" => "Untyped citation text", "citations" => [raw_citation]}
+        ]
+      }
+
+      {result, log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          ChatAnthropic.do_process_response(model, response)
+        end)
+
+      assert log =~ "Unknown Anthropic citation type: nil"
+      assert %Message{content: [part]} = result
+      assert [%Citation{} = citation] = part.citations
+      assert citation.cited_text == "Untyped snippet"
+      assert is_nil(citation.source)
+      assert citation.metadata == %{"provider_type" => nil, "raw" => raw_citation}
+    end
+
+    test "handles receiving search_result_location citations", %{model: model} do
+      response = %{
+        "id" => "msg_search_result_1",
+        "type" => "message",
+        "role" => "assistant",
+        "stop_reason" => "end_turn",
+        "usage" => %{"input_tokens" => 120, "output_tokens" => 60},
+        "content" => [
+          %{
+            "type" => "text",
+            "text" => "All API requests must include an API key.",
+            "citations" => [
+              %{
+                "type" => "search_result_location",
+                "cited_text" => "All API requests must include an API key.",
+                "source" => "https://docs.example.com/api-reference",
+                "title" => "API Reference - Authentication",
+                "search_result_index" => 0,
+                "start_block_index" => 0,
+                "end_block_index" => 1
+              },
+              %{
+                "type" => "search_result_location",
+                "cited_text" => "Keys rotate every 90 days.",
+                "source" => "kb-article-42",
+                "title" => nil,
+                "search_result_index" => 1,
+                "start_block_index" => 2,
+                "end_block_index" => 3
+              }
+            ]
+          }
+        ]
+      }
+
+      {result, log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          ChatAnthropic.do_process_response(model, response)
+        end)
+
+      refute log =~ "Unknown Anthropic citation type"
+      assert %Message{content: [part]} = msg = result
+      assert [%Citation{} = url_citation, %Citation{} = id_citation] = part.citations
+
+      assert url_citation.cited_text == "All API requests must include an API key."
+      assert url_citation.source.type == :document
+      assert url_citation.source.document_id == "https://docs.example.com/api-reference"
+      assert url_citation.source.url == "https://docs.example.com/api-reference"
+      assert url_citation.source.title == "API Reference - Authentication"
+
+      assert url_citation.metadata == %{
+               "provider_type" => "search_result_location",
+               "search_result_index" => 0,
+               "start_block_index" => 0,
+               "end_block_index" => 1
+             }
+
+      # A source that is not a URL is kept as the document id only.
+      assert id_citation.source.type == :document
+      assert id_citation.source.document_id == "kb-article-42"
+      assert is_nil(id_citation.source.url)
+      assert is_nil(id_citation.source.title)
+      assert id_citation.metadata["search_result_index"] == 1
+
+      assert Citation.source_urls(Message.all_citations(msg)) == [
+               "https://docs.example.com/api-reference"
+             ]
+    end
+
+    test "handles receiving a streaming citations_delta with search_result_location", %{
+      model: model
+    } do
+      delta_event = %{
+        "type" => "content_block_delta",
+        "index" => 0,
+        "delta" => %{
+          "type" => "citations_delta",
+          "citation" => %{
+            "type" => "search_result_location",
+            "cited_text" => "Rate limits: 1000 requests per hour.",
+            "source" => "https://docs.example.com/limits",
+            "title" => "Rate Limits",
+            "search_result_index" => 0,
+            "start_block_index" => 1,
+            "end_block_index" => 2
+          }
+        }
+      }
+
+      assert %MessageDelta{} = delta = ChatAnthropic.do_process_response(model, delta_event)
+      assert [%Citation{} = citation] = delta.content.citations
+      assert citation.source.type == :document
+      assert citation.source.document_id == "https://docs.example.com/limits"
+      assert citation.metadata["provider_type"] == "search_result_location"
+      assert citation.metadata["start_block_index"] == 1
+    end
+
+    test "handles receiving a streaming citations_delta with web_search_result_location", %{
+      model: model
+    } do
+      delta_event = %{
+        "type" => "content_block_delta",
+        "index" => 0,
+        "delta" => %{
+          "type" => "citations_delta",
+          "citation" => %{
+            "type" => "web_search_result_location",
+            "url" => "https://example.com/a",
+            "title" => "Example A",
+            "encrypted_index" => "enc_stream_1",
+            "cited_text" => "The sky is blue."
+          }
+        }
+      }
+
+      assert %MessageDelta{} = delta = ChatAnthropic.do_process_response(model, delta_event)
+      assert [%Citation{} = citation] = delta.content.citations
+      assert citation.source.type == :web
+      assert citation.source.url == "https://example.com/a"
+      assert citation.source.title == "Example A"
+      assert citation.metadata["provider_type"] == "web_search_result_location"
+      assert citation.metadata["encrypted_index"] == "enc_stream_1"
+    end
+
     test "handles receiving multiple text blocks with mixed citations", %{model: model} do
       response = %{
         "id" => "msg_126",
@@ -2263,6 +2547,27 @@ defmodule LangChain.ChatModels.ChatAnthropicTest do
                "Received error from API: The security token included in the request is invalid."
     end
 
+    @tag live_call: true, live_anthropic_vertex: true
+    test "Vertex AI: handles when an invalid access token is given" do
+      vertex = %{
+        project_id: Application.fetch_env!(:langchain, :vertex_project_id),
+        access_token: fn -> "invalid" end
+      }
+
+      messages = [Message.new_user!("Return the response 'Colorful Threads'.")]
+
+      streamed = ChatAnthropic.new!(%{stream: true, model: @vertex_test_model, vertex: vertex})
+
+      assert {:error, %LangChainError{message: "Authentication failure with request"}} =
+               ChatAnthropic.call(streamed, messages)
+
+      not_streamed =
+        ChatAnthropic.new!(%{stream: false, model: @vertex_test_model, vertex: vertex})
+
+      assert {:error, %LangChainError{type: "authentication_error"}} =
+               ChatAnthropic.call(not_streamed, messages)
+    end
+
     @tag live_call: true, live_anthropic: true
     test "handles strict tool_call with text content response when NOT streaming" do
       chat =
@@ -2482,7 +2787,7 @@ defmodule LangChain.ChatModels.ChatAnthropicTest do
 
         assert_received {:fired_ratelimit_info, info}
 
-        if api != :anthropic_bedrock do
+        if api == :anthropic do
           assert %{
                    "anthropic-ratelimit-requests-limit" => _,
                    "anthropic-ratelimit-requests-remaining" => _,
@@ -2498,9 +2803,10 @@ defmodule LangChain.ChatModels.ChatAnthropicTest do
 
         assert_received {:fired_response_headers, response_headers}
 
-        assert %{
-                 "connection" => ["keep-alive"]
-               } = response_headers
+        # Google's front end for Vertex AI does not send a connection header.
+        if api != :anthropic_vertex do
+          assert %{"connection" => ["keep-alive"]} = response_headers
+        end
 
         if api == :anthropic_bedrock do
           assert response_headers["content-type"] == ["application/vnd.amazon.eventstream"]
@@ -3595,6 +3901,184 @@ data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text
       assert api_citation["document_index"] == 0
     end
 
+    test "round-trips web_search_result_location citations through content_part_for_api" do
+      citation =
+        Citation.new!(%{
+          cited_text: "The tower is 330 metres (1,083 ft) tall.",
+          source: %{
+            type: :web,
+            title: "Eiffel Tower",
+            url: "https://example.com/eiffel-tower"
+          },
+          metadata: %{
+            "provider_type" => "web_search_result_location",
+            "encrypted_index" => "Eo8BCioI..."
+          }
+        })
+
+      part = %{ContentPart.text!("The tower is 330 metres tall.") | citations: [citation]}
+      result = ChatAnthropic.content_part_for_api(part)
+
+      assert result == %{
+               "type" => "text",
+               "text" => "The tower is 330 metres tall.",
+               "citations" => [
+                 %{
+                   "type" => "web_search_result_location",
+                   "cited_text" => "The tower is 330 metres (1,083 ft) tall.",
+                   "url" => "https://example.com/eiffel-tower",
+                   "title" => "Eiffel Tower",
+                   "encrypted_index" => "Eo8BCioI..."
+                 }
+               ]
+             }
+    end
+
+    test "round-trips unknown Anthropic citations from raw metadata" do
+      raw = %{
+        "type" => "future_location_type",
+        "cited_text" => "Future snippet",
+        "custom_field" => "abc"
+      }
+
+      citation =
+        Citation.new!(%{
+          cited_text: "Future snippet",
+          metadata: %{"provider_type" => "future_location_type", "raw" => raw}
+        })
+
+      part = %{ContentPart.text!("Future text") | citations: [citation]}
+      result = ChatAnthropic.content_part_for_api(part)
+
+      assert result["citations"] == [raw]
+    end
+
+    test "sends a parsed web search response back exactly as received" do
+      content = [
+        %{"type" => "text", "text" => "I'll search for the height of the Eiffel Tower."},
+        %{
+          "type" => "server_tool_use",
+          "id" => "srvtoolu_01",
+          "name" => "web_search",
+          "input" => %{"query" => "eiffel tower height"}
+        },
+        %{
+          "type" => "web_search_tool_result",
+          "tool_use_id" => "srvtoolu_01",
+          "content" => [
+            %{
+              "type" => "web_search_result",
+              "url" => "https://example.com/eiffel-tower",
+              "title" => "Eiffel Tower",
+              "encrypted_content" => "enc_abc",
+              "page_age" => "May 1, 2026"
+            }
+          ]
+        },
+        %{
+          "type" => "text",
+          "text" => "The Eiffel Tower is 330 metres tall.",
+          "citations" => [
+            %{
+              "type" => "web_search_result_location",
+              "url" => "https://example.com/eiffel-tower",
+              "title" => "Eiffel Tower",
+              "encrypted_index" => "Eo8BCioI...",
+              "cited_text" => "The tower is 330 metres (1,083 ft) tall."
+            },
+            %{
+              "type" => "web_search_result_location",
+              "url" => "https://example.com/untitled",
+              "title" => nil,
+              "encrypted_index" => "Eo8BCioJ...",
+              "cited_text" => "It was completed in 1889."
+            }
+          ]
+        }
+      ]
+
+      response = %{
+        "id" => "msg_web_roundtrip",
+        "type" => "message",
+        "role" => "assistant",
+        "stop_reason" => "end_turn",
+        "usage" => %{"input_tokens" => 120, "output_tokens" => 60},
+        "content" => content
+      }
+
+      msg = ChatAnthropic.do_process_response(ChatAnthropic.new!(%{stream: false}), response)
+
+      assert ChatAnthropic.message_for_api(msg) == %{"role" => "assistant", "content" => content}
+    end
+
+    test "sends parsed search_result_location citations back exactly as received" do
+      content = [
+        %{
+          "type" => "text",
+          "text" => "All API requests must include an API key.",
+          "citations" => [
+            %{
+              "type" => "search_result_location",
+              "cited_text" => "All API requests must include an API key.",
+              "source" => "https://docs.example.com/api-reference",
+              "title" => "API Reference - Authentication",
+              "search_result_index" => 0,
+              "start_block_index" => 0,
+              "end_block_index" => 1
+            },
+            %{
+              "type" => "search_result_location",
+              "cited_text" => "Keys rotate every 90 days.",
+              "source" => "kb-article-42",
+              "title" => nil,
+              "search_result_index" => 1,
+              "start_block_index" => 2,
+              "end_block_index" => 3
+            }
+          ]
+        }
+      ]
+
+      response = %{
+        "id" => "msg_search_result_roundtrip",
+        "type" => "message",
+        "role" => "assistant",
+        "stop_reason" => "end_turn",
+        "usage" => %{"input_tokens" => 120, "output_tokens" => 60},
+        "content" => content
+      }
+
+      msg = ChatAnthropic.do_process_response(ChatAnthropic.new!(%{stream: false}), response)
+
+      assert ChatAnthropic.message_for_api(msg) == %{"role" => "assistant", "content" => content}
+    end
+
+    test "sends a citation without a type back exactly as received" do
+      content = [
+        %{
+          "type" => "text",
+          "text" => "Untyped citation text",
+          "citations" => [%{"cited_text" => "Untyped snippet", "custom_field" => "abc"}]
+        }
+      ]
+
+      response = %{
+        "id" => "msg_untyped_roundtrip",
+        "type" => "message",
+        "role" => "assistant",
+        "stop_reason" => "end_turn",
+        "usage" => %{"input_tokens" => 50, "output_tokens" => 20},
+        "content" => content
+      }
+
+      {msg, _log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          ChatAnthropic.do_process_response(ChatAnthropic.new!(%{stream: false}), response)
+        end)
+
+      assert ChatAnthropic.message_for_api(msg) == %{"role" => "assistant", "content" => content}
+    end
+
     test "raises LangChainError (not KeyError) when :media option is missing for base64 image" do
       # Previously this raised KeyError which bypassed LangChainError rescue blocks
       part =
@@ -4137,7 +4621,7 @@ data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text
     describe "#{BedrockHelpers.prefix_for(api)} works within a chain" do
       Module.put_attribute(__MODULE__, :tag, {:"live_#{api}", true})
       @tag live_call: true, live_api: api
-      test "works with a streaming response", %{api_config: api_config} do
+      test "works with a streaming response", %{api_config: api_config, live_api: api} do
         test_pid = self()
 
         handler = %{
@@ -4165,7 +4649,15 @@ data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text
         # the final message includes the token usage
         assert %TokenUsage{input: usage} = updated_chain.last_message.metadata.usage
         # Anthropic and Bedrock compute token usage differently for the same inputs.
-        assert usage in [20, 40]
+        # The Vertex test model is Claude Haiku 5.5, which counts 30.
+        expected_usages =
+          if api == :anthropic_vertex do
+            [30]
+          else
+            [20, 40]
+          end
+
+        assert usage in expected_usages
 
         assert_received {:streamed_fn, data}
         assert [%MessageDelta{role: :assistant} | _] = data
@@ -4205,15 +4697,24 @@ data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text
         assert updated_chain.last_message.content == [ContentPart.text!("Hi!")]
         assert updated_chain.last_message.status == :complete
         assert updated_chain.last_message.role == :assistant
-        # the last message includes the token usage
-        assert %TokenUsage{input: 20} = updated_chain.last_message.metadata.usage
+        # the last message includes the token usage. The Vertex test model is
+        # Claude Haiku 5.5, which counts 30 input tokens where Claude Haiku 4.5 counts 20.
+        expected_input =
+          if api == :anthropic_vertex do
+            30
+          else
+            20
+          end
+
+        assert %TokenUsage{input: ^expected_input} = updated_chain.last_message.metadata.usage
 
         assert_received {:received_msg, data}
         assert %Message{role: :assistant} = data
 
         assert_received {:fired_ratelimit_info, info}
 
-        if api != :anthropic_bedrock do
+        # Only the Anthropic API sends rate limit headers.
+        if api == :anthropic do
           assert %{
                    "anthropic-ratelimit-requests-limit" => _,
                    "anthropic-ratelimit-requests-remaining" => _,
@@ -4229,15 +4730,16 @@ data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text
 
         # should have fired the token usage callback
         assert_received {:fired_token_usage, usage}
-        assert %TokenUsage{input: 20} = usage
+        assert %TokenUsage{input: ^expected_input} = usage
 
         # should have fired the response headers callback
         assert_received {:fired_response_headers, response_headers}
+        assert %{"content-type" => ["application/json"]} = response_headers
 
-        assert %{
-                 "connection" => ["keep-alive"],
-                 "content-type" => ["application/json"]
-               } = response_headers
+        # Google's front end for Vertex AI does not send a connection header.
+        if api != :anthropic_vertex do
+          assert %{"connection" => ["keep-alive"]} = response_headers
+        end
       end
 
       Module.put_attribute(__MODULE__, :tag, {:"live_#{api}", true})
@@ -4568,6 +5070,180 @@ data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text
 
       model = ChatAnthropic.new!(%{stream: true, model: @test_model, api_key: "secret-key"})
       ChatAnthropic.call(model, "prompt", [])
+    end
+  end
+
+  describe "Vertex AI" do
+    setup do
+      vertex = %{project_id: "my-project", access_token: fn -> "vertex-token" end}
+      %{vertex: vertex}
+    end
+
+    test "new/1 accepts a vertex config with the defaults", %{vertex: vertex} do
+      assert {:ok, %ChatAnthropic{vertex: %AnthropicVertexConfig{} = config}} =
+               ChatAnthropic.new(%{model: @vertex_test_model, vertex: vertex})
+
+      assert %AnthropicVertexConfig{project_id: "my-project", region: "global"} = config
+    end
+
+    test "new/1 rejects vertex together with bedrock", %{vertex: vertex} do
+      assert {:error, changeset} =
+               ChatAnthropic.new(%{
+                 model: @vertex_test_model,
+                 vertex: vertex,
+                 bedrock: %{credentials: fn -> [] end, region: "us-east-1"}
+               })
+
+      assert {"cannot be used together with bedrock", _} = changeset.errors[:vertex]
+    end
+
+    test "for_api/3 moves the model out of the body and adds the Vertex anthropic_version",
+         %{vertex: vertex} do
+      model = ChatAnthropic.new!(%{model: @vertex_test_model, stream: true, vertex: vertex})
+
+      data = ChatAnthropic.for_api(model, [Message.new_user!("Hi")], [])
+
+      refute Map.has_key?(data, :model)
+      assert %{anthropic_version: "vertex-2023-10-16", stream: true} = data
+    end
+
+    test "sends the request to Vertex with the Google access token", %{vertex: vertex} do
+      expect(Req, :post, fn req_struct, _opts ->
+        assert URI.to_string(req_struct.url) ==
+                 "https://aiplatform.googleapis.com/v1/projects/my-project/locations/global/publishers/anthropic/models/#{@vertex_test_model}:streamRawPredict"
+
+        assert req_struct.headers["authorization"] == ["Bearer vertex-token"]
+        assert req_struct.headers["anthropic-beta"] == ["structured-outputs-2025-11-13"]
+        refute Map.has_key?(req_struct.headers, "x-api-key")
+        refute Map.has_key?(req_struct.headers, "anthropic-version")
+      end)
+
+      model =
+        ChatAnthropic.new!(%{
+          stream: true,
+          model: @vertex_test_model,
+          api_key: "anthropic-key",
+          vertex: vertex
+        })
+
+      ChatAnthropic.call(model, "prompt", [])
+    end
+
+    test "sends a non-streamed request to Vertex with the transformed body and access token",
+         %{vertex: vertex} do
+      expect(Req, :post, fn req_struct ->
+        assert URI.to_string(req_struct.url) ==
+                 "https://aiplatform.googleapis.com/v1/projects/my-project/locations/global/publishers/anthropic/models/#{@vertex_test_model}:rawPredict"
+
+        assert req_struct.headers["authorization"] == ["Bearer vertex-token"]
+        assert req_struct.headers["anthropic-beta"] == ["structured-outputs-2025-11-13"]
+        refute Map.has_key?(req_struct.headers, "x-api-key")
+        refute Map.has_key?(req_struct.headers, "anthropic-version")
+
+        refute Map.has_key?(req_struct.options.json, :model)
+        assert %{anthropic_version: "vertex-2023-10-16", stream: false} = req_struct.options.json
+      end)
+
+      model =
+        ChatAnthropic.new!(%{
+          stream: false,
+          model: @vertex_test_model,
+          api_key: "anthropic-key",
+          vertex: vertex
+        })
+
+      ChatAnthropic.call(model, "prompt", [])
+    end
+
+    test "call/3 returns an authentication error when the access_token function raises" do
+      vertex = %{project_id: "my-project", access_token: fn -> raise "metadata server down" end}
+      model = ChatAnthropic.new!(%{model: @vertex_test_model, vertex: vertex})
+
+      assert {:error, %LangChainError{type: "authentication_error", message: message}} =
+               ChatAnthropic.call(model, "prompt", [])
+
+      assert message == "Failed to get the Vertex AI access token: metadata server down"
+    end
+
+    test "do_process_response/2 reads a streamed Google Cloud error", %{vertex: vertex} do
+      model = ChatAnthropic.new!(%{model: @vertex_test_model, stream: true, vertex: vertex})
+
+      not_found = [
+        %{
+          "error" => %{
+            "code" => 404,
+            "message" => "Publisher model `claude-does-not-exist` was not found",
+            "status" => "NOT_FOUND"
+          }
+        }
+      ]
+
+      assert {:error,
+              %LangChainError{
+                type: nil,
+                message: "Publisher model `claude-does-not-exist` was not found"
+              }} = ChatAnthropic.do_process_response(model, not_found)
+    end
+
+    test "do_process_response/2 reads a streamed Google Cloud quota error as a rate limit",
+         %{vertex: vertex} do
+      model = ChatAnthropic.new!(%{model: @vertex_test_model, stream: true, vertex: vertex})
+
+      quota_exceeded = [
+        %{
+          "error" => %{
+            "code" => 429,
+            "message" => "Quota exceeded for aiplatform.googleapis.com",
+            "status" => "RESOURCE_EXHAUSTED"
+          }
+        }
+      ]
+
+      assert {:error, %LangChainError{type: "rate_limit_exceeded"} = error} =
+               ChatAnthropic.do_process_response(model, quota_exceeded)
+
+      assert error.message == "Quota exceeded for aiplatform.googleapis.com"
+      assert ChatAnthropic.retry_on_fallback?(error)
+    end
+
+    test "do_process_response/2 reads a Google Cloud unavailable error as overloaded",
+         %{vertex: vertex} do
+      model = ChatAnthropic.new!(%{model: @vertex_test_model, vertex: vertex})
+
+      unavailable = %{
+        "error" => %{
+          "code" => 503,
+          "message" => "The service is currently unavailable.",
+          "status" => "UNAVAILABLE"
+        }
+      }
+
+      assert {:error, %LangChainError{type: "overloaded"} = error} =
+               ChatAnthropic.do_process_response(model, unavailable)
+
+      assert error.message == "The service is currently unavailable."
+      assert ChatAnthropic.retry_on_fallback?(error)
+    end
+
+    test "do_process_response/2 reads a streamed Google Cloud deadline error as a timeout",
+         %{vertex: vertex} do
+      model = ChatAnthropic.new!(%{model: @vertex_test_model, stream: true, vertex: vertex})
+
+      deadline_exceeded = [
+        %{
+          "error" => %{
+            "code" => 504,
+            "message" => "Deadline expired before operation could complete.",
+            "status" => "DEADLINE_EXCEEDED"
+          }
+        }
+      ]
+
+      assert {:error, %LangChainError{type: "timeout"} = error} =
+               ChatAnthropic.do_process_response(model, deadline_exceeded)
+
+      assert error.message == "Deadline expired before operation could complete."
+      assert ChatAnthropic.retry_on_fallback?(error)
     end
   end
 

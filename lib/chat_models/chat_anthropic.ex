@@ -108,6 +108,22 @@ defmodule LangChain.ChatModels.ChatAnthropic do
         bedrock: BedrockConfig.from_application_env!()
       })
 
+  ## Google Vertex AI Support
+
+  Anthropic Claude is also available on [Google Cloud Vertex AI](https://platform.claude.com/docs/en/build-with-claude/claude-models-on-google-cloud/google-managed).
+  Enable the model in the Vertex AI Model Garden of your Google Cloud project,
+  then configure `ChatAnthropic` with a `vertex` map. Refer to
+  `LangChain.Utils.AnthropicVertexConfig` for the settings and for keeping the
+  access token fresh.
+
+      ChatAnthropic.new!(%{
+        model: "claude-haiku-5-5",
+        vertex: %{
+          project_id: "my-project",
+          access_token: fn -> Goth.fetch!(MyApp.Goth).token end
+        }
+      })
+
   ## Thinking
 
   The `:thinking` attribute is a map matching the
@@ -638,6 +654,14 @@ defmodule LangChain.ChatModels.ChatAnthropic do
   overloaded (529), authentication errors, and invalid requests all return
   immediately -- they are not problems that a simple retry will fix.
 
+  Timeouts and rate limits are not retried at this level, but
+  `retry_on_fallback?/1` reports them as retryable. To retry them, run the chain
+  with the `:with_fallbacks` option of `LangChain.Chains.LLMChain.run/2`. Listing
+  the chain's own model retries it once; listing a different model fails over to
+  it:
+
+      LLMChain.run(chain, with_fallbacks: [chain.llm])
+
   | `retry_count` | Total HTTP requests |
   |---|---|
   | `0` | 1 (no retries) |
@@ -674,6 +698,7 @@ defmodule LangChain.ChatModels.ChatAnthropic do
   alias LangChain.Callbacks
   alias LangChain.Utils.BedrockStreamDecoder
   alias LangChain.Utils.BedrockConfig
+  alias LangChain.Utils.AnthropicVertexConfig
 
   @behaviour ChatModel
 
@@ -704,6 +729,9 @@ defmodule LangChain.ChatModels.ChatAnthropic do
 
     # Configuration for AWS Bedrock. Configure this instead of endpoint & api_key if you want to use Bedrock.
     embeds_one :bedrock, BedrockConfig
+
+    # Configuration for Google Cloud Vertex AI. Configure this instead of endpoint & api_key if you want to use Vertex AI.
+    embeds_one :vertex, AnthropicVertexConfig
 
     # API key for Anthropic. If not set, will use global api key. Allows for usage
     # of a different API key per-call if desired. For instance, allowing a
@@ -849,6 +877,7 @@ defmodule LangChain.ChatModels.ChatAnthropic do
     %ChatAnthropic{}
     |> cast(attrs, @create_fields)
     |> cast_embed(:bedrock)
+    |> cast_embed(:vertex)
     |> common_validation()
     |> apply_action(:insert)
   end
@@ -873,6 +902,18 @@ defmodule LangChain.ChatModels.ChatAnthropic do
     |> validate_number(:temperature, greater_than_or_equal_to: 0, less_than_or_equal_to: 1)
     |> validate_number(:receive_timeout, greater_than_or_equal_to: 0)
     |> validate_json_schema_required()
+    |> validate_single_cloud_provider()
+  end
+
+  defp validate_single_cloud_provider(changeset) do
+    bedrock = Ecto.Changeset.get_field(changeset, :bedrock)
+    vertex = Ecto.Changeset.get_field(changeset, :vertex)
+
+    if bedrock && vertex do
+      add_error(changeset, :vertex, "cannot be used together with bedrock")
+    else
+      changeset
+    end
   end
 
   defp validate_json_schema_required(changeset) do
@@ -934,6 +975,7 @@ defmodule LangChain.ChatModels.ChatAnthropic do
     |> Utils.conditionally_add_to_map(:output_config, set_output_config(anthropic))
     |> Utils.conditionally_add_to_map(:cache_control, anthropic.cache_control)
     |> maybe_transform_for_bedrock(anthropic.bedrock)
+    |> maybe_transform_for_vertex(anthropic.vertex)
   end
 
   defp maybe_transform_for_bedrock(body, nil), do: body
@@ -942,6 +984,15 @@ defmodule LangChain.ChatModels.ChatAnthropic do
     body
     |> Map.put(:anthropic_version, bedrock.anthropic_version)
     |> Map.drop([:model, :stream])
+  end
+
+  # Vertex AI expects the model in the URL, not the body, and still requires stream in the body.
+  defp maybe_transform_for_vertex(body, nil), do: body
+
+  defp maybe_transform_for_vertex(body, %AnthropicVertexConfig{} = vertex) do
+    body
+    |> Map.put(:anthropic_version, vertex.anthropic_version)
+    |> Map.delete(:model)
   end
 
   defp get_tool_choice(%ChatAnthropic{
@@ -1416,8 +1467,24 @@ defmodule LangChain.ChatModels.ChatAnthropic do
     api_key || Config.resolve(:anthropic_key, "")
   end
 
+  # Vertex reads the API version from the body, not from an `anthropic-version` header.
+  defp headers(%ChatAnthropic{
+         vertex: %AnthropicVertexConfig{} = vertex,
+         beta_headers: beta_headers
+       }) do
+    %{
+      "content-type" => "application/json",
+      "authorization" => AnthropicVertexConfig.authorization(vertex)
+    }
+    |> Utils.conditionally_add_to_map(
+      "anthropic-beta",
+      if(!Enum.empty?(beta_headers), do: Enum.join(beta_headers, ","))
+    )
+  end
+
   defp headers(%ChatAnthropic{
          bedrock: nil,
+         vertex: nil,
          api_key: api_key,
          suppress_api_key: suppress_api_key,
          api_version: api_version,
@@ -1449,7 +1516,11 @@ defmodule LangChain.ChatModels.ChatAnthropic do
   defp maybe_put_api_key(headers, api_key, false),
     do: Map.put(headers, "x-api-key", get_api_key(api_key))
 
-  defp url(%ChatAnthropic{bedrock: nil} = anthropic) do
+  defp url(%ChatAnthropic{vertex: %AnthropicVertexConfig{} = vertex, stream: stream} = anthropic) do
+    AnthropicVertexConfig.url(vertex, model: anthropic.model, stream: stream)
+  end
+
+  defp url(%ChatAnthropic{bedrock: nil, vertex: nil} = anthropic) do
     anthropic.endpoint
   end
 
@@ -1459,7 +1530,10 @@ defmodule LangChain.ChatModels.ChatAnthropic do
 
   # Parse a new message response
   @doc false
-  @spec do_process_response(t(), data :: %{String.t() => any()} | {:error, any()}) ::
+  @spec do_process_response(
+          t(),
+          data :: %{String.t() => any()} | [%{String.t() => any()}] | {:error, any()}
+        ) ::
           Message.t()
           | [Message.t()]
           | MessageDelta.t()
@@ -1706,6 +1780,39 @@ defmodule LangChain.ChatModels.ChatAnthropic do
         } = response
       ) do
     {:error, LangChainError.exception(type: type, message: reason, original: response)}
+  end
+
+  # Errors from Google Cloud itself (unknown model, quota, permission) arrive on
+  # `:streamRawPredict` as a list with one error.
+  def do_process_response(
+        %ChatAnthropic{vertex: %AnthropicVertexConfig{}} = model,
+        [%{"error" => _} = error]
+      ) do
+    do_process_response(model, error)
+  end
+
+  # Google Cloud names its errors in `status`, without the `type` that `retry_on_fallback?/1` reads.
+  # Only a streamed 429 gets here, a non-streamed one is matched by its HTTP status.
+  def do_process_response(
+        %ChatAnthropic{vertex: %AnthropicVertexConfig{}},
+        %{"error" => %{"status" => "RESOURCE_EXHAUSTED", "message" => message}} = response
+      ) do
+    {:error,
+     LangChainError.exception(type: "rate_limit_exceeded", message: message, original: response)}
+  end
+
+  def do_process_response(
+        %ChatAnthropic{vertex: %AnthropicVertexConfig{}},
+        %{"error" => %{"status" => "UNAVAILABLE", "message" => message}} = response
+      ) do
+    {:error, LangChainError.exception(type: "overloaded", message: message, original: response)}
+  end
+
+  def do_process_response(
+        %ChatAnthropic{vertex: %AnthropicVertexConfig{}},
+        %{"error" => %{"status" => "DEADLINE_EXCEEDED", "message" => message}} = response
+      ) do
+    {:error, LangChainError.exception(type: "timeout", message: message, original: response)}
   end
 
   def do_process_response(_model, %{"error" => %{"message" => reason} = error} = response) do
@@ -2872,7 +2979,47 @@ defmodule LangChain.ChatModels.ChatAnthropic do
 
   defp parse_anthropic_citations(_), do: []
 
-  defp parse_anthropic_citation(%{"type" => type} = citation) do
+  defp parse_anthropic_citation(%{"type" => "web_search_result_location"} = citation) do
+    Citation.new!(%{
+      cited_text: Map.get(citation, "cited_text"),
+      source: %{
+        type: :web,
+        title: Map.get(citation, "title"),
+        url: Map.get(citation, "url")
+      },
+      metadata: %{
+        "provider_type" => "web_search_result_location",
+        "encrypted_index" => Map.get(citation, "encrypted_index")
+      }
+    })
+  end
+
+  # Cites a `search_result` content block the application supplied. Its
+  # `source` is whatever string the application gave that block: often a URL,
+  # but it can be any identifier. It is kept as the `document_id`, and also as
+  # the `url` when it is an http(s) URL so `Citation.source_urls/1` finds it.
+  defp parse_anthropic_citation(%{"type" => "search_result_location"} = citation) do
+    source = Map.get(citation, "source")
+
+    Citation.new!(%{
+      cited_text: Map.get(citation, "cited_text"),
+      source: %{
+        type: :document,
+        title: Map.get(citation, "title"),
+        document_id: source,
+        url: if(http_url?(source), do: source)
+      },
+      metadata: %{
+        "provider_type" => "search_result_location",
+        "search_result_index" => Map.get(citation, "search_result_index"),
+        "start_block_index" => Map.get(citation, "start_block_index"),
+        "end_block_index" => Map.get(citation, "end_block_index")
+      }
+    })
+  end
+
+  defp parse_anthropic_citation(%{"type" => type} = citation)
+       when type in ["char_location", "page_location", "content_block_location"] do
     Citation.new!(%{
       cited_text: Map.get(citation, "cited_text"),
       source: %{
@@ -2881,6 +3028,18 @@ defmodule LangChain.ChatModels.ChatAnthropic do
         document_id: to_string(Map.get(citation, "document_index"))
       },
       metadata: build_anthropic_citation_metadata(type, citation)
+    })
+  end
+
+  # Any other citation, including one without a "type", is kept as received in
+  # `metadata["raw"]` and sent back unchanged.
+  defp parse_anthropic_citation(citation) when is_map(citation) do
+    type = Map.get(citation, "type")
+    Logger.warning("Unknown Anthropic citation type: #{inspect(type)}")
+
+    Citation.new!(%{
+      cited_text: Map.get(citation, "cited_text"),
+      metadata: %{"provider_type" => type, "raw" => citation}
     })
   end
 
@@ -2909,6 +3068,34 @@ defmodule LangChain.ChatModels.ChatAnthropic do
   end
 
   # -- Citation serialization for API round-trip --
+
+  defp citation_for_api(
+         %Citation{metadata: %{"provider_type" => "web_search_result_location"} = meta} = citation
+       ) do
+    %{
+      "type" => "web_search_result_location",
+      "cited_text" => citation.cited_text,
+      "url" => citation.source && citation.source.url,
+      "title" => citation.source && citation.source.title,
+      "encrypted_index" => Map.get(meta, "encrypted_index")
+    }
+  end
+
+  defp citation_for_api(
+         %Citation{metadata: %{"provider_type" => "search_result_location"} = meta} = citation
+       ) do
+    %{
+      "type" => "search_result_location",
+      "cited_text" => citation.cited_text,
+      "source" => citation.source && citation.source.document_id,
+      "title" => citation.source && citation.source.title,
+      "search_result_index" => Map.get(meta, "search_result_index"),
+      "start_block_index" => Map.get(meta, "start_block_index"),
+      "end_block_index" => Map.get(meta, "end_block_index")
+    }
+  end
+
+  defp citation_for_api(%Citation{metadata: %{"raw" => raw}}) when is_map(raw), do: raw
 
   defp citation_for_api(%Citation{} = citation) do
     meta = citation.metadata || %{}
@@ -2941,6 +3128,10 @@ defmodule LangChain.ChatModels.ChatAnthropic do
         })
     end
   end
+
+  defp http_url?("http://" <> _), do: true
+  defp http_url?("https://" <> _), do: true
+  defp http_url?(_), do: false
 
   defp parse_document_index(nil), do: nil
   defp parse_document_index(id) when is_binary(id), do: String.to_integer(id)
