@@ -2005,7 +2005,7 @@ defmodule LangChain.ChatModels.ChatAnthropicTest do
           ChatAnthropic.do_process_response(model, response)
         end)
 
-      assert log =~ "Unknown Anthropic citation type: future_location_type"
+      assert log =~ ~s(Unknown Anthropic citation type: "future_location_type")
       assert %Message{content: [part]} = result
       assert [%Citation{} = citation] = part.citations
       assert citation.cited_text == "Future snippet"
@@ -2015,6 +2015,130 @@ defmodule LangChain.ChatModels.ChatAnthropicTest do
                "provider_type" => "future_location_type",
                "raw" => raw_citation
              }
+    end
+
+    test "preserves a citation without a type as raw metadata", %{model: model} do
+      raw_citation = %{"cited_text" => "Untyped snippet", "custom_field" => "abc"}
+
+      response = %{
+        "id" => "msg_untyped_1",
+        "type" => "message",
+        "role" => "assistant",
+        "stop_reason" => "end_turn",
+        "usage" => %{"input_tokens" => 50, "output_tokens" => 20},
+        "content" => [
+          %{"type" => "text", "text" => "Untyped citation text", "citations" => [raw_citation]}
+        ]
+      }
+
+      {result, log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          ChatAnthropic.do_process_response(model, response)
+        end)
+
+      assert log =~ "Unknown Anthropic citation type: nil"
+      assert %Message{content: [part]} = result
+      assert [%Citation{} = citation] = part.citations
+      assert citation.cited_text == "Untyped snippet"
+      assert is_nil(citation.source)
+      assert citation.metadata == %{"provider_type" => nil, "raw" => raw_citation}
+    end
+
+    test "handles receiving search_result_location citations", %{model: model} do
+      response = %{
+        "id" => "msg_search_result_1",
+        "type" => "message",
+        "role" => "assistant",
+        "stop_reason" => "end_turn",
+        "usage" => %{"input_tokens" => 120, "output_tokens" => 60},
+        "content" => [
+          %{
+            "type" => "text",
+            "text" => "All API requests must include an API key.",
+            "citations" => [
+              %{
+                "type" => "search_result_location",
+                "cited_text" => "All API requests must include an API key.",
+                "source" => "https://docs.example.com/api-reference",
+                "title" => "API Reference - Authentication",
+                "search_result_index" => 0,
+                "start_block_index" => 0,
+                "end_block_index" => 1
+              },
+              %{
+                "type" => "search_result_location",
+                "cited_text" => "Keys rotate every 90 days.",
+                "source" => "kb-article-42",
+                "title" => nil,
+                "search_result_index" => 1,
+                "start_block_index" => 2,
+                "end_block_index" => 3
+              }
+            ]
+          }
+        ]
+      }
+
+      {result, log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          ChatAnthropic.do_process_response(model, response)
+        end)
+
+      refute log =~ "Unknown Anthropic citation type"
+      assert %Message{content: [part]} = msg = result
+      assert [%Citation{} = url_citation, %Citation{} = id_citation] = part.citations
+
+      assert url_citation.cited_text == "All API requests must include an API key."
+      assert url_citation.source.type == :document
+      assert url_citation.source.document_id == "https://docs.example.com/api-reference"
+      assert url_citation.source.url == "https://docs.example.com/api-reference"
+      assert url_citation.source.title == "API Reference - Authentication"
+
+      assert url_citation.metadata == %{
+               "provider_type" => "search_result_location",
+               "search_result_index" => 0,
+               "start_block_index" => 0,
+               "end_block_index" => 1
+             }
+
+      # A source that is not a URL is kept as the document id only.
+      assert id_citation.source.type == :document
+      assert id_citation.source.document_id == "kb-article-42"
+      assert is_nil(id_citation.source.url)
+      assert is_nil(id_citation.source.title)
+      assert id_citation.metadata["search_result_index"] == 1
+
+      assert Citation.source_urls(Message.all_citations(msg)) == [
+               "https://docs.example.com/api-reference"
+             ]
+    end
+
+    test "handles receiving a streaming citations_delta with search_result_location", %{
+      model: model
+    } do
+      delta_event = %{
+        "type" => "content_block_delta",
+        "index" => 0,
+        "delta" => %{
+          "type" => "citations_delta",
+          "citation" => %{
+            "type" => "search_result_location",
+            "cited_text" => "Rate limits: 1000 requests per hour.",
+            "source" => "https://docs.example.com/limits",
+            "title" => "Rate Limits",
+            "search_result_index" => 0,
+            "start_block_index" => 1,
+            "end_block_index" => 2
+          }
+        }
+      }
+
+      assert %MessageDelta{} = delta = ChatAnthropic.do_process_response(model, delta_event)
+      assert [%Citation{} = citation] = delta.content.citations
+      assert citation.source.type == :document
+      assert citation.source.document_id == "https://docs.example.com/limits"
+      assert citation.metadata["provider_type"] == "search_result_location"
+      assert citation.metadata["start_block_index"] == 1
     end
 
     test "handles receiving a streaming citations_delta with web_search_result_location", %{
@@ -3848,6 +3972,74 @@ data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text
       }
 
       msg = ChatAnthropic.do_process_response(ChatAnthropic.new!(%{stream: false}), response)
+
+      assert ChatAnthropic.message_for_api(msg) == %{"role" => "assistant", "content" => content}
+    end
+
+    test "sends parsed search_result_location citations back exactly as received" do
+      content = [
+        %{
+          "type" => "text",
+          "text" => "All API requests must include an API key.",
+          "citations" => [
+            %{
+              "type" => "search_result_location",
+              "cited_text" => "All API requests must include an API key.",
+              "source" => "https://docs.example.com/api-reference",
+              "title" => "API Reference - Authentication",
+              "search_result_index" => 0,
+              "start_block_index" => 0,
+              "end_block_index" => 1
+            },
+            %{
+              "type" => "search_result_location",
+              "cited_text" => "Keys rotate every 90 days.",
+              "source" => "kb-article-42",
+              "title" => nil,
+              "search_result_index" => 1,
+              "start_block_index" => 2,
+              "end_block_index" => 3
+            }
+          ]
+        }
+      ]
+
+      response = %{
+        "id" => "msg_search_result_roundtrip",
+        "type" => "message",
+        "role" => "assistant",
+        "stop_reason" => "end_turn",
+        "usage" => %{"input_tokens" => 120, "output_tokens" => 60},
+        "content" => content
+      }
+
+      msg = ChatAnthropic.do_process_response(ChatAnthropic.new!(%{stream: false}), response)
+
+      assert ChatAnthropic.message_for_api(msg) == %{"role" => "assistant", "content" => content}
+    end
+
+    test "sends a citation without a type back exactly as received" do
+      content = [
+        %{
+          "type" => "text",
+          "text" => "Untyped citation text",
+          "citations" => [%{"cited_text" => "Untyped snippet", "custom_field" => "abc"}]
+        }
+      ]
+
+      response = %{
+        "id" => "msg_untyped_roundtrip",
+        "type" => "message",
+        "role" => "assistant",
+        "stop_reason" => "end_turn",
+        "usage" => %{"input_tokens" => 50, "output_tokens" => 20},
+        "content" => content
+      }
+
+      {msg, _log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          ChatAnthropic.do_process_response(ChatAnthropic.new!(%{stream: false}), response)
+        end)
 
       assert ChatAnthropic.message_for_api(msg) == %{"role" => "assistant", "content" => content}
     end

@@ -2895,6 +2895,30 @@ defmodule LangChain.ChatModels.ChatAnthropic do
     })
   end
 
+  # Cites a `search_result` content block the application supplied. Its
+  # `source` is whatever string the application gave that block: often a URL,
+  # but it can be any identifier. It is kept as the `document_id`, and also as
+  # the `url` when it is an http(s) URL so `Citation.source_urls/1` finds it.
+  defp parse_anthropic_citation(%{"type" => "search_result_location"} = citation) do
+    source = Map.get(citation, "source")
+
+    Citation.new!(%{
+      cited_text: Map.get(citation, "cited_text"),
+      source: %{
+        type: :document,
+        title: Map.get(citation, "title"),
+        document_id: source,
+        url: if(http_url?(source), do: source)
+      },
+      metadata: %{
+        "provider_type" => "search_result_location",
+        "search_result_index" => Map.get(citation, "search_result_index"),
+        "start_block_index" => Map.get(citation, "start_block_index"),
+        "end_block_index" => Map.get(citation, "end_block_index")
+      }
+    })
+  end
+
   defp parse_anthropic_citation(%{"type" => type} = citation)
        when type in ["char_location", "page_location", "content_block_location"] do
     Citation.new!(%{
@@ -2908,8 +2932,11 @@ defmodule LangChain.ChatModels.ChatAnthropic do
     })
   end
 
-  defp parse_anthropic_citation(%{"type" => type} = citation) do
-    Logger.warning("Unknown Anthropic citation type: #{type}")
+  # Any other citation, including one without a "type", is kept as received in
+  # `metadata["raw"]` and sent back unchanged.
+  defp parse_anthropic_citation(citation) when is_map(citation) do
+    type = Map.get(citation, "type")
+    Logger.warning("Unknown Anthropic citation type: #{inspect(type)}")
 
     Citation.new!(%{
       cited_text: Map.get(citation, "cited_text"),
@@ -2955,6 +2982,20 @@ defmodule LangChain.ChatModels.ChatAnthropic do
     }
   end
 
+  defp citation_for_api(
+         %Citation{metadata: %{"provider_type" => "search_result_location"} = meta} = citation
+       ) do
+    %{
+      "type" => "search_result_location",
+      "cited_text" => citation.cited_text,
+      "source" => citation.source && citation.source.document_id,
+      "title" => citation.source && citation.source.title,
+      "search_result_index" => Map.get(meta, "search_result_index"),
+      "start_block_index" => Map.get(meta, "start_block_index"),
+      "end_block_index" => Map.get(meta, "end_block_index")
+    }
+  end
+
   defp citation_for_api(%Citation{metadata: %{"raw" => raw}}) when is_map(raw), do: raw
 
   defp citation_for_api(%Citation{} = citation) do
@@ -2988,6 +3029,10 @@ defmodule LangChain.ChatModels.ChatAnthropic do
         })
     end
   end
+
+  defp http_url?("http://" <> _), do: true
+  defp http_url?("https://" <> _), do: true
+  defp http_url?(_), do: false
 
   defp parse_document_index(nil), do: nil
   defp parse_document_index(id) when is_binary(id), do: String.to_integer(id)
