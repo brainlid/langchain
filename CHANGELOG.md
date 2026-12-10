@@ -1,5 +1,83 @@
 # Changelog
 
+## v0.17.0
+
+`ChatAnthropic` can run Claude on Google Cloud Vertex AI and parses the
+citations from web search and from application-supplied search results.
+`DataExtractionChain` now makes the model call its extraction function, and
+`ChatGoogleAI` and `ChatVertexAI` gain `tool_choice` so that works for Gemini
+too. The convenience chains accept a `custom_context`, so their callbacks and
+OpenTelemetry spans can be tied to the conversation that started them.
+
+Breaking changes: one default behavior changes, listed below. No function
+signature changes.
+
+### Upgrading from v0.16.1 - v0.17.0
+
+- **`DataExtractionChain` forces the extraction call.** When the chat model
+  has a `tool_choice` setting and it is unset, the chain sets it to the
+  extraction function, so the model must call it rather than answer in text.
+  This applies to `ChatOpenAI`, `ChatOpenAIResponses`, `ChatOpenAICompatible`,
+  `ChatMistralAI`, `ChatDeepSeek`, `ChatGrok`, `ChatAwsMantle`, `ChatGoogleAI`
+  and `ChatVertexAI`. `ChatAnthropic` is not forced, because Anthropic rejects
+  a forced tool call while thinking is on. A `tool_choice` you set yourself is
+  kept, so a model or server that rejects a forced call can opt out:
+
+      llm = ChatOpenAI.new!(%{model: "...", tool_choice: %{"type" => "auto"}})
+      DataExtractionChain.run(llm, schema, text)
+
+### Added
+
+- `ChatAnthropic` supports Claude on Google Cloud Vertex AI through a `vertex`
+  config (`LangChain.Utils.AnthropicVertexConfig`), set the same way as
+  `bedrock`. It takes a `project_id`, an optional `region` (default
+  `"global"`, multi-region and regional locations supported) and an
+  `access_token` function called on each request, so LangChain does not
+  depend on a Google auth library.
+  https://github.com/brainlid/langchain/pull/715
+- `ChatGoogleAI` and `ChatVertexAI` have a `tool_choice` field. It takes the
+  same map shape as `ChatOpenAI` and is sent as Gemini's
+  `toolConfig.functionCallingConfig`: a named function forces mode `ANY`
+  limited to that function, and `%{"type" => mode}` sets `auto`, `any`,
+  `required` (sent as `ANY`), `none` or `validated`.
+  https://github.com/brainlid/langchain/pull/703
+- `TextToTitleChain`, `SummarizeConversationChain` and `RoutingChain` have a
+  `custom_context` field, and `DataExtractionChain.run_chain/4` and `run/4`
+  take a `:custom_context` option. It is set on the internally run `LLMChain`,
+  so callbacks can read it and OpenTelemetry spans carry the conversation and
+  agent attributes. https://github.com/brainlid/langchain/pull/718
+- `ChatAnthropic` parses `web_search_result_location` citations from the web
+  search server tool into `Citation` structs with a `:web` source, streamed
+  and not, and sends them back with their `encrypted_index` for multi-turn
+  use. https://github.com/brainlid/langchain/pull/716
+- `ChatAnthropic` parses `search_result_location` citations, returned when an
+  application supplies its own `search_result` content blocks, into
+  `:document` sources that round-trip unchanged.
+  https://github.com/brainlid/langchain/pull/720
+
+### Changed
+
+- `DataExtractionChain` forces the extraction call on models with a
+  `tool_choice` setting. See the upgrade notes above.
+  https://github.com/brainlid/langchain/pull/703
+- `ChatAnthropic` keeps a citation of an unknown type, or one without a
+  `"type"`, in `metadata["raw"]` and sends it back as received, logging a
+  warning. https://github.com/brainlid/langchain/pull/716,
+  https://github.com/brainlid/langchain/pull/720
+
+### Fixed
+
+- `ChatAnthropic` no longer raises on a response that cites a web search
+  result, so the web search server tool can be used.
+  https://github.com/brainlid/langchain/pull/716
+- `Citation.source_urls/1` skips citations without a `source` instead of
+  raising `KeyError`. https://github.com/brainlid/langchain/pull/716
+- The "Custom Context" docs on the convenience chains and the
+  `:inherit_attributes` option of `LangChain.OpenTelemetry.Config` state that
+  `:conversation_id` reaches nested `chat` spans. Both
+  `SummarizeConversationChain` moduledoc examples are corrected.
+  https://github.com/brainlid/langchain/pull/719
+
 ## v0.16.1
 
 `ChatOpenAI` can now leave `temperature` and `n` out of the request, for
