@@ -427,6 +427,7 @@ defmodule LangChain.ChatModels.ChatPerplexity do
         url: perplexity.endpoint,
         json: for_api(perplexity, messages, tools),
         auth: {:bearer, get_api_key(perplexity)},
+        headers: attribution_headers(perplexity.endpoint),
         receive_timeout: perplexity.receive_timeout
       )
 
@@ -489,6 +490,7 @@ defmodule LangChain.ChatModels.ChatPerplexity do
       url: perplexity.endpoint,
       json: for_api(perplexity, messages, tools),
       auth: {:bearer, get_api_key(perplexity)},
+      headers: attribution_headers(perplexity.endpoint),
       receive_timeout: perplexity.receive_timeout
     )
     |> Req.post(
@@ -1140,4 +1142,18 @@ defmodule LangChain.ChatModels.ChatPerplexity do
 
   defp maybe_put_metadata(map, _key, nil), do: map
   defp maybe_put_metadata(map, key, value), do: Map.put(map, key, value)
+
+  defp attribution_headers(endpoint) when is_binary(endpoint) do
+    case URI.parse(endpoint) do
+      %URI{host: host} when is_binary(host) ->
+        if String.downcase(host) == "api.perplexity.ai",
+          do: [{"x-pplx-integration", "langchain-elixir"}],
+          else: []
+
+      _ ->
+        []
+    end
+  end
+
+  defp attribution_headers(_), do: []
 end
