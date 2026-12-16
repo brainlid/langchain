@@ -44,6 +44,13 @@ defmodule ChatModels.ChatGoogleAITest do
       assert {"can't be blank", _} = changeset.errors[:model]
     end
 
+    test "rejects invalid or missing authentication modes" do
+      for mode <- [:invalid, nil] do
+        assert {:error, changeset} = ChatGoogleAI.new(%{auth_mode: mode})
+        assert changeset.errors[:auth_mode]
+      end
+    end
+
     test "supports overriding the API endpoint" do
       override_url = "http://localhost:1234/"
 
@@ -1452,6 +1459,7 @@ defmodule ChatModels.ChatGoogleAITest do
                "temperature" => 0.0,
                "version" => 1,
                "api_version" => "v1beta",
+               "auth_mode" => "query",
                "top_k" => 1.0,
                "top_p" => 1.0,
                "safety_settings" => [],
@@ -1459,6 +1467,21 @@ defmodule ChatModels.ChatGoogleAITest do
                "json_schema" => nil,
                "tool_choice" => nil
              }
+    end
+
+    test "restores bearer mode without the access token" do
+      model = ChatGoogleAI.new!(%{auth_mode: :bearer, api_key: "test-key"})
+      config = ChatGoogleAI.serialize_config(model)
+
+      assert config["auth_mode"] == "bearer"
+      refute Map.has_key?(config, "api_key")
+      assert {:ok, %ChatGoogleAI{auth_mode: :bearer, api_key: nil}} =
+               ChatGoogleAI.restore_from_map(config)
+    end
+
+    test "defaults to query authentication for older version 1 settings" do
+      assert {:ok, %ChatGoogleAI{auth_mode: :query}} =
+               ChatGoogleAI.restore_from_map(%{"version" => 1, "model" => @test_model})
     end
 
     test "survives a serialize/restore round-trip with tool_choice" do
@@ -1472,6 +1495,49 @@ defmodule ChatModels.ChatGoogleAITest do
 
       assert restored.tool_choice == tool_choice
     end
+  end
+
+  describe "request authentication" do
+    test "sends the key in the query by default" do
+      for {stream, suffix} <- [
+            {false, "generateContent?key=test-key"},
+            {true, "streamGenerateContent?key=test-key&alt=sse"}
+          ] do
+        request = capture_request(%{stream: stream})
+        assert String.ends_with?(URI.to_string(request.url), ":" <> suffix)
+        assert Req.Request.get_header(request, "authorization") == []
+      end
+    end
+
+    test "sends the bearer token only in the authorization header" do
+      for {stream, suffix} <- [
+            {false, "generateContent"},
+            {true, "streamGenerateContent?alt=sse"}
+          ] do
+        request = capture_request(%{auth_mode: :bearer, stream: stream})
+        url = URI.to_string(request.url)
+        assert String.ends_with?(url, ":" <> suffix)
+        refute url =~ "test-key"
+        refute Map.has_key?(URI.decode_query(request.url.query || ""), "key")
+        assert Req.Request.get_header(request, "authorization") == ["Bearer test-key"]
+      end
+    end
+  end
+
+  defp capture_request(attrs) do
+    adapter = fn request ->
+      send(self(), {:request, request})
+      {request, Req.Response.new(status: 400)}
+    end
+
+    model =
+      attrs
+      |> Map.merge(%{api_key: "test-key", req_config: %{adapter: adapter}})
+      |> ChatGoogleAI.new!()
+
+    ChatGoogleAI.do_api_request(model, [Message.new_user!("Hello")], [])
+    assert_received {:request, request}
+    request
   end
 
   describe "build_url/1" do
