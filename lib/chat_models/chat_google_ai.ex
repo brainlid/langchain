@@ -10,6 +10,16 @@ defmodule LangChain.ChatModels.ChatGoogleAI do
   services return the total TokenUsage data at the end. This Chat model fires
   the callback each time it is received.
 
+  **Authentication**
+
+  By default, the API key is sent in the `key` query parameter. To use OAuth,
+  pass a raw access token without the `Bearer ` prefix. The caller supplies
+  the token and refreshes it when it expires.
+
+  ```elixir
+  ChatGoogleAI.new!(%{auth_mode: :bearer, api_key: access_token})
+  ```
+
   **Google Search Integration**
 
   Starting with Gemini 2.0, this module supports Google Search as a native tool,
@@ -184,6 +194,7 @@ defmodule LangChain.ChatModels.ChatGoogleAI do
     # The version of the API to use.
     field :api_version, :string, default: @default_api_version
     field :model, :string, default: "gemini-pro-latest"
+    field :auth_mode, Ecto.Enum, values: [:query, :bearer], default: :query
     field :api_key, :string, redact: true
 
     # What sampling temperature to use, between 0 and 2. Higher values like 0.8
@@ -262,6 +273,7 @@ defmodule LangChain.ChatModels.ChatGoogleAI do
     :endpoint,
     :api_version,
     :model,
+    :auth_mode,
     :api_key,
     :temperature,
     :top_p,
@@ -279,7 +291,8 @@ defmodule LangChain.ChatModels.ChatGoogleAI do
   @required_fields [
     :endpoint,
     :api_version,
-    :model
+    :model,
+    :auth_mode
   ]
 
   @spec get_api_key(t) :: String.t()
@@ -740,6 +753,7 @@ defmodule LangChain.ChatModels.ChatGoogleAI do
         # :closed retry. See https://github.com/brainlid/langchain/issues/503
         retry: false
       )
+      |> apply_auth(google_ai)
       |> Req.merge(google_ai.req_config |> Keyword.new())
 
     req
@@ -801,6 +815,7 @@ defmodule LangChain.ChatModels.ChatGoogleAI do
       receive_timeout: google_ai.receive_timeout
     )
     |> Req.Request.put_header("accept-encoding", "utf-8")
+    |> apply_auth(google_ai)
     |> Req.merge(google_ai.req_config |> Keyword.new())
     |> Req.post(
       into:
@@ -936,13 +951,26 @@ defmodule LangChain.ChatModels.ChatGoogleAI do
   def build_url(
         %ChatGoogleAI{endpoint: endpoint, api_version: api_version, model: model} = google_ai
       ) do
-    "#{endpoint}/#{api_version}/models/#{model}:#{get_action(google_ai)}?key=#{get_api_key(google_ai)}"
-    |> use_sse(google_ai)
+    url = "#{endpoint}/#{api_version}/models/#{model}:#{get_action(google_ai)}"
+    params = if google_ai.stream, do: [alt: "sse"], else: []
+
+    params =
+      case google_ai.auth_mode do
+        :query -> [{:key, get_api_key(google_ai)} | params]
+        :bearer -> params
+      end
+
+    case params do
+      [] -> url
+      params -> url <> "?" <> URI.encode_query(params)
+    end
   end
 
-  @spec use_sse(String.t(), t()) :: String.t()
-  defp use_sse(url, %ChatGoogleAI{stream: true}), do: url <> "&alt=sse"
-  defp use_sse(url, _model), do: url
+  defp apply_auth(req, %ChatGoogleAI{auth_mode: :bearer} = google_ai) do
+    Req.merge(req, auth: {:bearer, get_api_key(google_ai)})
+  end
+
+  defp apply_auth(req, %ChatGoogleAI{auth_mode: :query}), do: req
 
   @spec get_action(t()) :: String.t()
   defp get_action(%ChatGoogleAI{stream: false}), do: "generateContent"
@@ -1194,6 +1222,7 @@ defmodule LangChain.ChatModels.ChatGoogleAI do
         :endpoint,
         :model,
         :api_version,
+        :auth_mode,
         :temperature,
         :top_p,
         :top_k,
