@@ -184,6 +184,7 @@ defmodule LangChain.MixProject do
         ],
         Tools: [
           LangChain.Tools.Calculator,
+          LangChain.Tools.ContextSearch,
           LangChain.Tools.DeepResearch,
           LangChain.Tools.DeepResearchClient,
           LangChain.Tools.DeepResearch.ResearchRequest,
