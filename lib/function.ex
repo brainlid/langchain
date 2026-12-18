@@ -17,8 +17,8 @@ defmodule LangChain.Function do
     that describes the required data structure format for how arguments are
     passed to the function. (Use if greater control or unsupported features are
     needed.)
-  * `function` - An Elixir function to execute when an LLM requests to execute
-    the function. The function can return a string, a tuple, or a
+  * `function` - An optional Elixir callback that takes arguments and context.
+    Omit it for structured data extraction. It can return a string, a tuple, or a
     `%ToolResult{}` struct for advanced control. Returning a ToolResult allows
     for multi-modal responses (list of ContentParts), cache control, and
     processed_content.
@@ -160,6 +160,32 @@ defmodule LangChain.Function do
 
   The `LangChain.FunctionParam` is nestable allowing for arrays of object and
   objects with nested objects.
+
+  ## Extracting structured data without a callback
+
+  Given a `chain` with a user message asking for email addresses, run the chain
+  once and read the arguments from the assistant's tool calls. Stop there
+  without executing the tool or sending a tool result back to the model.
+
+      alias LangChain.Chains.LLMChain
+      alias LangChain.Function
+
+      tool = Function.new!(%{
+        name: "extract_email",
+        parameters_schema: %{
+          type: "object",
+          properties: %{email: %{type: "string"}},
+          required: ["email"]
+        }
+      })
+
+      {:ok, updated_chain} = chain |> LLMChain.add_tools([tool]) |> LLMChain.run()
+
+      calls = updated_chain.last_message.tool_calls || []
+
+      for %{name: "extract_email", arguments: %{"email" => email}} <- calls do
+        email
+      end
 
   ## Example that also stores the Elixir result
 
@@ -522,6 +548,10 @@ defmodule LangChain.Function do
   # `LangChain.Chains.LLMChain` uses this to mark refusals on the `ToolResult`.
   @doc false
   @spec execute_call(t(), arguments(), context()) :: any() | no_return()
+  def execute_call(%Function{name: name, function: nil}, _arguments, _context) do
+    {:error, "Tool #{inspect(name)} has no execution callback."}
+  end
+
   def execute_call(%Function{function: fun} = function, arguments, context) do
     Logger.debug("Executing function #{inspect(function.name)}")
 
@@ -805,6 +835,8 @@ defmodule LangChain.Function do
   end
 
   @spec do_validate_function_arity(any(), Ecto.Changeset.t()) :: Ecto.Changeset.t()
+  defp do_validate_function_arity(nil, changeset), do: changeset
+
   defp do_validate_function_arity(function, changeset) when is_function(function, 2) do
     changeset
   end
