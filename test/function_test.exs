@@ -78,7 +78,14 @@ defmodule LangChain.FunctionTest do
       assert is_function(fun.function)
     end
 
-    test "validates that an Elixir function was provided" do
+    test "preserves the parameter schema without a callback" do
+      schema = %{type: "object", properties: %{email: %{type: "string"}}}
+
+      assert {:ok, %Function{parameters_schema: ^schema, function: nil}} =
+               Function.new(%{name: "extract_email", parameters_schema: schema})
+    end
+
+    test "rejects a non-function callback" do
       {:error, changeset} = Function.new(%{"name" => "hello_world", "function" => "stuff"})
       assert {"is not an Elixir function", _} = changeset.errors[:function]
     end
@@ -110,7 +117,21 @@ defmodule LangChain.FunctionTest do
     end
   end
 
+  describe "new!/1" do
+    test "accepts an explicitly nil callback" do
+      assert %Function{function: nil} = Function.new!(%{name: "extract_email", function: nil})
+    end
+  end
+
   describe "execute/3" do
+    test "returns an error naming the tool when it has no callback" do
+      tool = Function.new!(%{name: "extract_email"})
+
+      assert {:error, message} = Function.execute(tool, %{}, nil)
+      assert message =~ "extract_email"
+      assert message =~ "no execution callback"
+    end
+
     test "executes the Elixir function and returns the result" do
       function = Function.new!(%{name: "returns_context", function: &returns_context/2})
       result = Function.execute(function, %{}, %{result: {:ok, "SUCCESS"}})
