@@ -3779,6 +3779,43 @@ defmodule LangChain.Chains.LLMChainTest do
       assert result.tool_call_id == "call_fake123"
     end
 
+    test "keeps the display_data of a ToolResult the tool returns" do
+      test_pid = self()
+      display_data = %{candidates: [%{id: 12, title: "Chapter 3"}, %{id: 15, title: "Chapter 4"}]}
+
+      find_tool =
+        Function.new!(%{
+          name: "find_conversation",
+          function: fn _args, _context ->
+            {:ok,
+             %ToolResult{
+               content: [ContentPart.text!("Found 2 matching conversations")],
+               display_data: display_data
+             }}
+          end
+        })
+
+      handler = %{
+        on_tool_execution_completed: fn _chain, _tool_call, tool_result ->
+          send(test_pid, {:completed, tool_result})
+        end
+      }
+
+      updated_chain =
+        LLMChain.new!(%{llm: ChatOpenAI.new!(%{stream: false})})
+        |> LLMChain.add_tools(find_tool)
+        |> LLMChain.add_callback(handler)
+        |> LLMChain.add_message(Message.new_user!("Find it"))
+        |> LLMChain.add_message(new_function_call!("call_find", "find_conversation", "{}"))
+        |> LLMChain.execute_tool_calls()
+
+      assert %Message{role: :tool, tool_results: [%ToolResult{display_data: ^display_data}]} =
+               updated_chain.last_message
+
+      assert_received {:completed,
+                       %ToolResult{tool_call_id: "call_find", display_data: ^display_data}}
+    end
+
     test "supports executing multiple tool calls from a single request and returns results in a single message",
          %{
            hello_world: hello_world,

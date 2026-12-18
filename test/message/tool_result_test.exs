@@ -35,6 +35,22 @@ defmodule LangChain.Message.ToolResultTest do
       assert msg.display_text == "Ran hello_world function"
     end
 
+    test "accepts display_data" do
+      display_data = %{candidates: [%{id: 12, title: "Chapter 3"}, %{id: 15, title: "Chapter 4"}]}
+
+      assert {:ok, %ToolResult{display_data: ^display_data}} =
+               ToolResult.new(%{
+                 tool_call_id: "call_123",
+                 content: "Found 2 matches",
+                 display_data: display_data
+               })
+    end
+
+    test "defaults display_data to nil" do
+      assert {:ok, %ToolResult{display_data: nil}} =
+               ToolResult.new(%{tool_call_id: "call_123", content: "OK"})
+    end
+
     test "accepts multiple content parts" do
       content_list = [
         ContentPart.text!("Hello World!"),
