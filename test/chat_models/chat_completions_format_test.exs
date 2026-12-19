@@ -232,5 +232,57 @@ defmodule LangChain.ChatModels.ChatCompletionsFormatTest do
 
       assert {[%{"id" => "1"}], ""} = ChatCompletionsFormat.decode_stream({raw, ""})
     end
+
+    test "keeps a literal \"data: \" inside a content string" do
+      # a model writing SSE or YAML text emits "data: " within a delta
+      raw =
+        ~s(data: {"id":"1","choices":[{"index":0,"delta":{"content":"event: x\\ndata: hi"}}]}\n\n)
+
+      assert {[%{"choices" => [%{"delta" => %{"content" => "event: x\ndata: hi"}}]}], ""} =
+               ChatCompletionsFormat.decode_stream({raw, ""})
+    end
+
+    test "keeps a literal \"data: \" inside a content string split across chunks" do
+      first = ~s(data: {"id":"1","choices":[{"index":0,"delta":{"content":"metadata: )
+      second = ~s(x"}}]}\n\n)
+
+      assert {[], buffer} = ChatCompletionsFormat.decode_stream({first, ""})
+
+      assert {[%{"choices" => [%{"delta" => %{"content" => "metadata: x"}}]}], ""} =
+               ChatCompletionsFormat.decode_stream({second, buffer})
+    end
+
+    test "keeps spaces at the edges of a chunk boundary inside a content string" do
+      first = ~s(data: {"id":"1","choices":[{"index":0,"delta":{"content":"Hello )
+      second = ~s( world"}}]}\n\n)
+
+      assert {[], buffer} = ChatCompletionsFormat.decode_stream({first, ""})
+
+      assert {[%{"choices" => [%{"delta" => %{"content" => "Hello  world"}}]}], ""} =
+               ChatCompletionsFormat.decode_stream({second, buffer})
+    end
+
+    test "keeps a colon that starts a chunk continuing a buffered object" do
+      first =
+        ~s(data: {"id":"1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\\"a\\")
+
+      second = ~s(:1}"}}]}}]}\n\n)
+
+      assert {[], buffer} = ChatCompletionsFormat.decode_stream({first, ""})
+
+      assert {[
+                %{
+                  "choices" => [
+                    %{
+                      "delta" => %{
+                        "tool_calls" => [%{"function" => %{"arguments" => ~s({"a":1})}}]
+                      }
+                    }
+                  ]
+                }
+              ],
+              ""} =
+               ChatCompletionsFormat.decode_stream({second, buffer})
+    end
   end
 end
