@@ -324,27 +324,33 @@ defmodule LangChain.ChatModels.ChatCompletionsFormat do
     # as we start, the initial accumulator is an empty set of parsed results and
     # any left-over buffer from a previous processing.
     raw_data
-    |> String.split("data: ")
+    # Only a "data: " that opens a line is a frame prefix. The same text inside a
+    # JSON string (a model writing SSE or YAML, e.g. "metadata: x") must survive.
+    # Raw newlines never occur inside JSON strings, they are escaped.
+    |> String.split(~r/(?:\A|\n)[ \t]*data: /)
     |> Enum.reduce({done, buffer}, fn str, {done, incomplete} = acc ->
-      # auto filter out "" and "[DONE]" by not including the accumulator
+      # auto filter out "" and "[DONE]" by not including the accumulator.
+      # Whitespace is only trimmed to classify the piece. A piece that continues
+      # a buffered JSON string keeps its edges, a chunk can end or start on a space.
       str
       |> String.trim()
       |> case do
-        ":" <> _sse_comment ->
+        ":" <> _sse_comment when incomplete == "" ->
           # A line starting with a colon is an SSE comment and can be ignored per
           # https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation
           # OpenRouter sends ": OPENROUTER PROCESSING" keep-alive comments which
           # otherwise poison the incomplete-JSON buffer and break the whole stream.
+          # With a buffered partial object the colon is JSON, not a comment.
           acc
 
-        "" ->
+        "" when incomplete == "" or str == "" ->
           acc
 
         "[DONE]" ->
           acc
 
-        json ->
-          parse_combined_data(incomplete, json, done)
+        _ ->
+          parse_combined_data(incomplete, str, done)
       end
     end)
   end
