@@ -175,6 +175,8 @@ defmodule LangChain.MixProject do
         Images: [
           LangChain.Images,
           LangChain.Images.OpenAIImage,
+          LangChain.Images.ModelsLabImage,
+          LangChain.Images.ImagineArtImage,
           LangChain.Images.GeneratedImage
         ],
         "Text Splitter": [
