@@ -1605,6 +1605,28 @@ if Code.ensure_loaded?(ReqLLM) do
         assert {:ok, _} = ChatReqLLM.call(model_with_timeout, "Test", [])
       end
 
+      test "does not pass req_http_options by default", %{model: model} do
+        assert model.req_opts == []
+
+        stub(ReqLLM, :generate_text, fn _model_spec, _context, opts ->
+          refute Keyword.has_key?(opts, :req_http_options)
+          {:ok, req_llm_text_response("OK")}
+        end)
+
+        assert {:ok, _} = ChatReqLLM.call(model, "Test", [])
+      end
+
+      test "passes req_opts as req_http_options", %{model: model} do
+        model_with_opts = %{model | req_opts: [connect_options: [timeout: 1_000]]}
+
+        stub(ReqLLM, :generate_text, fn _model_spec, _context, opts ->
+          assert [connect_options: [timeout: 1_000]] = Keyword.get(opts, :req_http_options)
+          {:ok, req_llm_text_response("OK")}
+        end)
+
+        assert {:ok, _} = ChatReqLLM.call(model_with_opts, "Test", [])
+      end
+
       test "retries on connection closed error", %{model: model} do
         call_count = :counters.new(1, [])
 
@@ -1920,6 +1942,31 @@ if Code.ensure_loaded?(ReqLLM) do
 
         assert_received {:opts, opts}
         assert Keyword.get(opts, :receive_timeout) == 90_000
+      end
+
+      test "passes req_opts to stream_text as req_http_options" do
+        test_pid = self()
+
+        model =
+          ChatReqLLM.new!(%{
+            model: @live_model,
+            stream: true,
+            req_opts: [connect_options: [timeout: 1_000]]
+          })
+
+        stub(ReqLLM, :stream_text, fn _model, _context, opts ->
+          send(test_pid, {:opts, opts})
+
+          {:ok,
+           fake_stream_response([
+             %ReqLLM.StreamChunk{type: :meta, metadata: %{finish_reason: :stop, terminal?: true}}
+           ])}
+        end)
+
+        ChatReqLLM.do_api_request(model, [Message.new_user!("hi")], [], 3)
+
+        assert_received {:opts, opts}
+        assert [connect_options: [timeout: 1_000]] = Keyword.get(opts, :req_http_options)
       end
 
       test "fires on_llm_new_delta callback for each chunk" do
