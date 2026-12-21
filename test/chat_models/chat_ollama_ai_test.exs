@@ -107,6 +107,18 @@ defmodule ChatModels.ChatOllamaAITest do
       assert data.options.top_p == 0.0
     end
 
+    test "sends the default keep_alive as a top level field", %{ollama_ai: ollama_ai} do
+      data = ChatOllamaAI.for_api(ollama_ai, [], [])
+      assert %{keep_alive: "5m"} = data
+      refute Map.has_key?(data.options, :keep_alive)
+    end
+
+    test "sends a custom keep_alive as a top level field", %{ollama_ai: ollama_ai} do
+      data = ChatOllamaAI.for_api(%{ollama_ai | keep_alive: "-1m"}, [], [])
+      assert %{keep_alive: "-1m"} = data
+      refute Map.has_key?(data.options, :keep_alive)
+    end
+
     test "generates a map for an API call with a single message", %{ollama_ai: ollama_ai} do
       user_message = "What color is the sky?"
 

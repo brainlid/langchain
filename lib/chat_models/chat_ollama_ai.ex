@@ -431,6 +431,7 @@ defmodule LangChain.ChatModels.ChatOllamaAI do
       receive_timeout: model.receive_timeout
     }
     |> Utils.conditionally_add_to_map(:format, model.format)
+    |> Utils.conditionally_add_to_map(:keep_alive, model.keep_alive)
     |> Utils.conditionally_add_to_map(:think, model.think)
     |> Utils.conditionally_add_to_map(:tools, get_tools_for_api(tools))
   end
