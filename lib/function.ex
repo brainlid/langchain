@@ -224,11 +224,28 @@ defmodule LangChain.Function do
   * Set LLM-specific options (like Anthropic's `cache_control`)
   * Set custom error states beyond simple string responses
   * Customize the `display_text` for the ToolResult
+  * Give a UI structured `display_data` to show the result with
   * Provide detailed metadata in the `options` field
 
   The `options` field can contain any LLM-specific configuration that gets
   passed through to the chat model's API conversion layer. If an LLM does not
   support it, it will be ignored.
+
+  For example, a tool that finds earlier conversations matching a description
+  tells the LLM what it found and gives a UI the candidates to list:
+
+      fn %{"description" => description}, _context ->
+        candidates = MyApp.Conversations.search(description)
+
+        {:ok,
+         %ToolResult{
+           content: [ContentPart.text!("Found \#{length(candidates)} matching conversations")],
+           processed_content: candidates,
+           display_data: %{
+             candidates: Enum.map(candidates, &%{id: &1.id, title: &1.title})
+           }
+         }}
+      end
 
   ## Labelling a call from its arguments
 

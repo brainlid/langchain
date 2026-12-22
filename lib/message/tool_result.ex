@@ -19,6 +19,23 @@ defmodule LangChain.Message.ToolResult do
   of the Elixir function call as a native Elixir data structure,
   `processed_content` can hold it.
 
+  ## Display Data
+  The `display_data` field is optional structured data a UI uses to show the
+  result, such as the items a search tool found or the record it picked.
+  `display_text` labels a result with a single string; `display_data` is for a
+  result a UI shows as more than a label, such as a list of candidates to choose
+  from.
+
+  It is never sent to the LLM, and it is separate from `processed_content`,
+  which holds the tool's native result for the application's own code. A tool
+  sets it by returning a `%ToolResult{}` (see `LangChain.Function`). The tool
+  decides its shape, so a UI matches on the tool's name to read it.
+
+  `display_data` is virtual, so a result restored from storage has
+  `display_data: nil`. An application that shows it after a reload stores it
+  itself, for example from the `:on_tool_execution_completed` callback, so keep
+  it to data that encodes as JSON.
+
   Advanced use: You can use the `options` field for LLM-specific features like
   cache control.
 
@@ -89,6 +106,9 @@ defmodule LangChain.Message.ToolResult do
     field :processed_content, :any, virtual: true
     # Text to display in a UI for the result. Optional.
     field :display_text, :string
+    # Structured data for a UI to display the result with. Not sent to the LLM,
+    # virtual only.
+    field :display_data, :any, virtual: true
     # flag if the result is an error
     field :is_error, :boolean, default: false
     # flag if the result came from an exception LangChain rescued
@@ -119,6 +139,7 @@ defmodule LangChain.Message.ToolResult do
     :content,
     :processed_content,
     :display_text,
+    :display_data,
     :is_error,
     :is_exception,
     :is_refusal,
