@@ -53,7 +53,7 @@ defmodule LangChain.MixProject do
       {:req, ">= 0.5.3"},
       {:mint_web_socket, "~> 1.0", optional: true},
       {:nimble_parsec, "~> 1.4", optional: true},
-      {:abacus, "~> 2.1.0", optional: true},
+      {:abacus, "~> 2.2.0", optional: true},
       {:nx, ">= 0.7.0", optional: true},
       {:opentelemetry_api, "~> 1.4", optional: true},
       {:opentelemetry, "~> 1.5", only: :test},
