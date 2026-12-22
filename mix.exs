@@ -172,6 +172,15 @@ defmodule LangChain.MixProject do
           LangChain.FileUploader.FileGoogle,
           LangChain.FileUploader.FileResult
         ],
+        "Decision Models": [
+          LangChain.Decisions.Models.DecisionModel,
+          LangChain.Decisions.Models.DecisionJev,
+          LangChain.Decisions.Models.DecisionCloudflare,
+          LangChain.Decisions.Models.DecisionGoogleAI,
+          LangChain.Decisions.Question,
+          LangChain.Decisions.Answer,
+          LangChain.Decisions.DecisionResult
+        ],
         Images: [
           LangChain.Images,
           LangChain.Images.OpenAIImage,

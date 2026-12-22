@@ -354,6 +354,73 @@ defmodule LangChain.OpenTelemetry.SpanHandlerTest do
     end
   end
 
+  describe "decision call spans" do
+    test "creates a client span for a decision call", %{tid: tid} do
+      call_id = Ecto.UUID.generate()
+
+      :telemetry.execute(
+        [:langchain, :decision, :call, :start],
+        %{system_time: System.system_time()},
+        %{
+          call_id: call_id,
+          model: "jev-latest",
+          provider: "typesafe",
+          question_count: 2,
+          endpoint: "https://api.typesafe.ai/v1/systemone"
+        }
+      )
+
+      :telemetry.execute(
+        [:langchain, :decision, :call, :stop],
+        %{duration: 1_000_000, system_time: System.system_time()},
+        %{
+          call_id: call_id,
+          model: "jev-latest",
+          provider: "typesafe",
+          response_model: "jev-1.14.0",
+          token_usage: %{input: 428, output: 73}
+        }
+      )
+
+      assert [decision_span] = flush_spans(tid)
+
+      assert decision_span.name == "decide jev-latest"
+      assert decision_span.kind == :client
+      assert decision_span.attributes["gen_ai.operation.name"] == "decide"
+      assert decision_span.attributes["gen_ai.request.model"] == "jev-latest"
+      assert decision_span.attributes["gen_ai.response.model"] == "jev-1.14.0"
+      assert decision_span.attributes["gen_ai.provider.name"] == "typesafe"
+      assert decision_span.attributes["server.address"] == "api.typesafe.ai"
+      assert decision_span.attributes["gen_ai.usage.input_tokens"] == 428
+      assert decision_span.attributes["gen_ai.usage.output_tokens"] == 73
+    end
+
+    test "marks the span errored when the call raises", %{tid: tid} do
+      call_id = Ecto.UUID.generate()
+
+      :telemetry.execute(
+        [:langchain, :decision, :call, :start],
+        %{system_time: System.system_time()},
+        %{call_id: call_id, model: "clef", provider: "cloudflare"}
+      )
+
+      :telemetry.execute(
+        [:langchain, :decision, :call, :exception],
+        %{duration: 1_000_000},
+        %{
+          call_id: call_id,
+          kind: :error,
+          error: %RuntimeError{message: "boom"},
+          stacktrace: []
+        }
+      )
+
+      assert [decision_span] = flush_spans(tid)
+      assert decision_span.name == "decide clef"
+      assert decision_span.attributes["error.type"] == "RuntimeError"
+    end
+  end
+
   describe "chain execute spans" do
     test "creates a span for chain execution", %{tid: tid} do
       call_id = Ecto.UUID.generate()

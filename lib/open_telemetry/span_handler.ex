@@ -13,6 +13,10 @@ if Code.ensure_loaded?(:opentelemetry) do
     | `[:langchain, :chain, :execute, ...]` | `invoke_agent llm_chain`    | `:internal` | `invoke_agent`          |
     | `[:langchain, :llm, :call, ...]`      | `chat {model}`              | `:client`  | `chat`                 |
     | `[:langchain, :tool, :call, ...]`     | `execute_tool {tool_name}`  | `:internal` | `execute_tool`          |
+    | `[:langchain, :decision, :call, ...]` | `decide {model}`            | `:client`  | `decide`               |
+
+    The GenAI conventions define no operation for decision models, so their calls
+    use the custom operation name `decide`.
 
     Span hierarchy is automatic for synchronous work: chain → LLM call → tool call
     run in the same process, so parent context propagation works via the process
@@ -95,6 +99,9 @@ if Code.ensure_loaded?(:opentelemetry) do
         [:langchain, :llm, :call, :exception],
         [:langchain, :llm, :prompt],
         [:langchain, :llm, :stream, :first_token],
+        [:langchain, :decision, :call, :start],
+        [:langchain, :decision, :call, :stop],
+        [:langchain, :decision, :call, :exception],
         [:langchain, :chain, :execute, :start],
         [:langchain, :chain, :execute, :stop],
         [:langchain, :chain, :execute, :exception],
@@ -207,6 +214,43 @@ if Code.ensure_loaded?(:opentelemetry) do
            %Config{}
          ) do
       record_first_token(measurements[:duration])
+    end
+
+    # --- Decision call events ---
+
+    defp do_handle_event(
+           [:langchain, :decision, :call, :start],
+           _measurements,
+           metadata,
+           %Config{} = config
+         ) do
+      span_name = "decide #{metadata[:model] || "unknown"}"
+      attrs = Attributes.decision_call_start(metadata)
+
+      start_span(metadata, span_name, attrs, :client, config)
+    end
+
+    defp do_handle_event(
+           [:langchain, :decision, :call, :stop],
+           _measurements,
+           metadata,
+           %Config{}
+         ) do
+      stop_attrs =
+        safe_stop_attributes([:langchain, :decision, :call, :stop], fn ->
+          Attributes.decision_call_stop(metadata)
+        end)
+
+      end_span(metadata, stop_attrs)
+    end
+
+    defp do_handle_event(
+           [:langchain, :decision, :call, :exception],
+           _measurements,
+           metadata,
+           %Config{}
+         ) do
+      end_span_on_exception(metadata)
     end
 
     # --- Chain execute events ---

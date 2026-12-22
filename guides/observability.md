@@ -142,6 +142,12 @@ invoke_agent llm_chain              (:internal)   gen_ai.operation.name = invoke
 | `[:langchain, :chain, :execute, …]` | `invoke_agent {chain_type}` | `:internal` |
 | `[:langchain, :llm, :call, …]` | `chat {model}` | `:client` |
 | `[:langchain, :tool, :call, …]` | `execute_tool {tool_name}` | `:internal` |
+| `[:langchain, :decision, :call, …]` | `decide {model}` | `:client` |
+
+Decision model calls (see `LangChain.Decisions.Models.DecisionModel`) use the
+custom operation name `decide`, since the GenAI conventions define none for
+them. Their duration and token usage are reported in the same metrics as chat
+calls, tagged `gen_ai.operation.name = decide`.
 
 Attributes recorded on the spans include (a subset, always present when
 available):

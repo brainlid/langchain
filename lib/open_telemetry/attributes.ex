@@ -124,6 +124,49 @@ defmodule LangChain.OpenTelemetry.Attributes do
       server_attributes(metadata[:endpoint]) ++ attrs
   end
 
+  @doc """
+  Builds attributes for a decision call start event.
+
+  Decision models (see `LangChain.Decisions.Models.DecisionModel`) return
+  probabilities for closed questions rather than generating text. The GenAI
+  semantic conventions have no well-known operation for this, so it is reported
+  under the custom operation name `"decide"`.
+  """
+  @spec decision_call_start(map()) :: [{String.t(), term()}]
+  def decision_call_start(metadata) do
+    attrs = [{@operation_name, "decide"}, {@request_model, metadata[:model]}]
+
+    attrs =
+      case metadata[:provider] do
+        nil -> attrs
+        provider -> [{@provider_name, ProviderMapping.to_otel(provider)} | attrs]
+      end
+
+    server_attributes(metadata[:endpoint]) ++ attrs
+  end
+
+  @doc """
+  Builds attributes for a decision call stop event: the token usage and the
+  model version that answered (`gen_ai.response.model`), when reported.
+  """
+  @spec decision_call_stop(map()) :: [{String.t(), term()}]
+  def decision_call_stop(metadata) do
+    attrs =
+      case metadata[:token_usage] do
+        %{input: input, output: output} ->
+          [{@usage_input_tokens, input}, {@usage_output_tokens, output}]
+          |> Enum.reject(fn {_key, value} -> is_nil(value) end)
+
+        _ ->
+          []
+      end
+
+    case metadata[:response_model] do
+      nil -> attrs
+      model -> [{@response_model, model} | attrs]
+    end
+  end
+
   # Derives `server.address` / `server.port` from the request endpoint URL. `URI`
   # supplies the default port for known schemes (443 for https), which is accurate
   # per the semantic convention. Returns [] when there's no usable host.
