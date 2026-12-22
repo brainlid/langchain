@@ -59,7 +59,7 @@ defmodule LangChain.MixProject do
       {:opentelemetry, "~> 1.5", only: :test},
       {:opentelemetry_exporter, "~> 1.8", only: :test},
       {:ex_doc, "~> 0.40", only: :dev, runtime: false},
-      {:mimic, "~> 1.8", only: :test},
+      {:mimic, "~> 2.5", only: :test},
       {:dotenvy, "~> 1.1"},
       # 1.25.0 is the first release that labels each content part, and each
       # streamed text chunk, with the assistant `phase` of the OpenAI Responses
