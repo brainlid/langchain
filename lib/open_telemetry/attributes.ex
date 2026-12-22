@@ -127,7 +127,7 @@ defmodule LangChain.OpenTelemetry.Attributes do
   @doc """
   Builds attributes for a decision call start event.
 
-  Decision models (see `LangChain.Decisions.Models.DecisionModel`) return
+  Decision models (see `LangChain.DecisionModels.DecisionModel`) return
   probabilities for closed questions rather than generating text. The GenAI
   semantic conventions have no well-known operation for this, so it is reported
   under the custom operation name `"decide"`.

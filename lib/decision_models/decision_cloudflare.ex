@@ -1,8 +1,8 @@
-defmodule LangChain.Decisions.Models.DecisionCloudflare do
+defmodule LangChain.DecisionModels.DecisionCloudflare do
   @moduledoc """
   A decision model using Cloudflare's
   [Clef](https://developers.cloudflare.com/workers-ai/models/clef/) and
-  Clef-flash on Workers AI. See `LangChain.Decisions.Models.DecisionModel` for usage.
+  Clef-flash on Workers AI. See `LangChain.DecisionModels.DecisionModel` for usage.
 
       model = DecisionCloudflare.new!(%{account_id: account_id, model: "clef-flash"})
       {:ok, result} = DecisionModel.decide(model, input, questions)
@@ -16,7 +16,7 @@ defmodule LangChain.Decisions.Models.DecisionCloudflare do
   - `"clef-flash"` - 9B parameters, answers in tens of milliseconds.
 
   Clef follows the System One API, so the open-weight model can also be
-  self-hosted and used through `LangChain.Decisions.Models.DecisionJev`.
+  self-hosted and used through `LangChain.DecisionModels.DecisionJev`.
 
   ## Input
 
@@ -34,7 +34,7 @@ defmodule LangChain.Decisions.Models.DecisionCloudflare do
   import Ecto.Changeset
   alias __MODULE__
   alias LangChain.Config
-  alias LangChain.Decisions.Models.DecisionModel
+  alias LangChain.DecisionModels.DecisionModel
   alias LangChain.LangChainError
   alias LangChain.Message.ContentPart
 
@@ -43,7 +43,8 @@ defmodule LangChain.Decisions.Models.DecisionCloudflare do
   @primary_key false
   embedded_schema do
     # When set, used instead of the Workers AI URL built from the account and
-    # model. For example, an AI Gateway URL.
+    # model. For example, an AI Gateway URL. An authenticated gateway also
+    # needs its `cf-aig-authorization` header, set through `:req_config`.
     field :endpoint, :string
     # Cloudflare account ID. If not set, the `:cloudflare_account_id` config is
     # used.
@@ -55,11 +56,24 @@ defmodule LangChain.Decisions.Models.DecisionCloudflare do
     field :receive_timeout, :integer, default: 60_000
     # Number of retries on closed-connection errors (stale pool).
     field :retry_count, :integer, default: 2
+
+    # Req options to merge into the request.
+    # Refer to `https://hexdocs.pm/req/Req.html#new/1-options` for
+    # `Req.new` supported set of options.
+    field :req_config, :map, default: %{}
   end
 
   @type t :: %DecisionCloudflare{}
 
-  @create_fields [:endpoint, :account_id, :api_key, :model, :receive_timeout, :retry_count]
+  @create_fields [
+    :endpoint,
+    :account_id,
+    :api_key,
+    :model,
+    :receive_timeout,
+    :retry_count,
+    :req_config
+  ]
   @models ["clef", "clef-flash"]
   @image_types ["image/png", "image/jpeg", "image/webp"]
 
@@ -188,13 +202,19 @@ defmodule LangChain.Decisions.Models.DecisionCloudflare do
     Req.new(
       url: url,
       json: body,
-      auth: {:bearer, model.api_key || Config.resolve(:cloudflare_api_key, "")},
       receive_timeout: model.receive_timeout,
       # Disable Req-level retry to prevent compounding with LangChain's own
       # :closed retry. See https://github.com/brainlid/langchain/issues/503
       retry: false
     )
+    |> maybe_put_auth(model.api_key || Config.resolve(:cloudflare_api_key, nil))
+    |> Req.merge(Keyword.new(model.req_config))
   end
+
+  # An endpoint such as a self-hosted server or an unauthenticated AI Gateway
+  # needs no token, so no `Authorization` header is sent without one.
+  defp maybe_put_auth(req, key) when key in [nil, ""], do: req
+  defp maybe_put_auth(req, key), do: Req.merge(req, auth: {:bearer, key})
 
   defp process_response(%Req.Response{status: 200, body: %{"success" => false} = body}, _prep) do
     {:error, LangChainError.exception(type: "api_error", message: error_message(body))}

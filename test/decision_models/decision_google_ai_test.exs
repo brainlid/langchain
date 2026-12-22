@@ -1,10 +1,10 @@
-defmodule LangChain.Decisions.Models.DecisionGoogleAITest do
+defmodule LangChain.DecisionModels.DecisionGoogleAITest do
   use ExUnit.Case, async: true
   use Mimic
+  alias LangChain.DecisionModels.DecisionGoogleAI
+  alias LangChain.DecisionModels.DecisionModel
   alias LangChain.Decisions.Answer
-  alias LangChain.Decisions.Models.DecisionModel
   alias LangChain.Decisions.DecisionResult
-  alias LangChain.Decisions.Models.DecisionGoogleAI
   alias LangChain.Decisions.Question
   alias LangChain.LangChainError
   alias LangChain.Message.ContentPart
@@ -208,6 +208,30 @@ defmodule LangChain.Decisions.Models.DecisionGoogleAITest do
 
       assert {:error, %LangChainError{type: "rate_limited"}} =
                DecisionGoogleAI.decide(model, "text", questions())
+    end
+
+    test "merges req_config into the request" do
+      expect(Req, :post, fn req ->
+        assert req.options[:connect_options] == [timeout: 1_234]
+        assert Req.Request.get_header(req, "x-goog-api-key") == ["key"]
+        {:ok, %Req.Response{status: 429, body: %{"error" => %{"message" => "Quota exceeded"}}}}
+      end)
+
+      model =
+        DecisionGoogleAI.new!(%{api_key: "key", req_config: %{connect_options: [timeout: 1_234]}})
+
+      assert {:error, %LangChainError{type: "rate_limited"}} =
+               DecisionGoogleAI.decide(model, "text", questions())
+    end
+
+    test "returns an error for input that can't be encoded as JSON" do
+      reject(Req, :post, 1)
+      model = DecisionGoogleAI.new!(%{api_key: "key"})
+
+      assert {:error, %LangChainError{type: "unsupported_input", message: message}} =
+               DecisionGoogleAI.decide(model, %{caller: self()}, questions())
+
+      assert message =~ "JSON"
     end
 
     test "rejects box questions without calling the API" do

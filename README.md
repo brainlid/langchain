@@ -363,13 +363,13 @@ See the [`LangChain.ChatModels.ChatBumblebee` documentation](https://hexdocs.pm/
 
 Decision models answer closed questions about an input. Instead of generating text, they return a probability for every allowed answer of every question in a single pass, which makes them fast and cheap for routing, tool selection, policy checks and grading. Supported providers:
 
-- `LangChain.Decisions.Models.DecisionJev` - [TypeSafe's Jev](https://docs.typesafe.ai/), or any server implementing the System One API (`config :langchain, :typesafe_api_key, ...`)
-- `LangChain.Decisions.Models.DecisionCloudflare` - [Cloudflare's Clef and Clef-flash](https://developers.cloudflare.com/workers-ai/models/clef/) on Workers AI (`:cloudflare_account_id` and `:cloudflare_api_key`)
-- `LangChain.Decisions.Models.DecisionGoogleAI` - [Gemini Decision 1](https://aistudio.google.com/docs/decisions-api) (`:google_ai_key`)
+- `LangChain.DecisionModels.DecisionJev` - [TypeSafe's Jev](https://docs.typesafe.ai/), or any server implementing the System One API (`config :langchain, :typesafe_api_key, ...`)
+- `LangChain.DecisionModels.DecisionCloudflare` - [Cloudflare's Clef and Clef-flash](https://developers.cloudflare.com/workers-ai/models/clef/) on Workers AI (`:cloudflare_account_id` and `:cloudflare_api_key`)
+- `LangChain.DecisionModels.DecisionGoogleAI` - [Gemini Decision 1](https://aistudio.google.com/docs/decisions-api) (`:google_ai_key`)
 
 ```elixir
-alias LangChain.Decisions.Models.DecisionModel
-alias LangChain.Decisions.Models.DecisionJev
+alias LangChain.DecisionModels.DecisionModel
+alias LangChain.DecisionModels.DecisionJev
 alias LangChain.Decisions.Question
 
 {:ok, result} =
@@ -388,7 +388,7 @@ result.answers.team.choice         #=> "technical"
 result.answers.frustration.score   #=> 1.2 (probability-weighted level)
 ```
 
-The input can also be a map (sent as JSON) or a list of `ContentPart` structs to include images. See the [`LangChain.Decisions.Models.DecisionModel` documentation](https://hexdocs.pm/langchain/LangChain.Decisions.Models.DecisionModel.html) for details.
+The input can also be a map (sent as JSON) or a list of `ContentPart` structs to include images. See the [`LangChain.DecisionModels.DecisionModel` documentation](https://hexdocs.pm/langchain/LangChain.DecisionModels.DecisionModel.html) for details.
 
 ## Testing
 
@@ -414,7 +414,15 @@ mix test --include live_grok
 mix test --include live_vertex_ai
 mix test --include live_jev
 mix test --include live_cloudflare
+mix test --include live_google_ai
 mix test test/tools/calculator_test.exs --include live_call
+```
+
+`live_cloudflare` and `live_google_ai` also tag chat model tests. To run only the decision model live tests, give the directory or file:
+
+```
+mix test test/decision_models --include live_call
+mix test test/decision_models/decision_cloudflare_test.exs --include live_cloudflare
 ```
 
 NOTE: This will use the configured API credentials which creates billable events.

@@ -1,12 +1,12 @@
-defmodule LangChain.Decisions.Models.DecisionModelTest do
+defmodule LangChain.DecisionModels.DecisionModelTest do
   use ExUnit.Case, async: true
   use Mimic
+  alias LangChain.DecisionModels.DecisionCloudflare
+  alias LangChain.DecisionModels.DecisionGoogleAI
+  alias LangChain.DecisionModels.DecisionJev
+  alias LangChain.DecisionModels.DecisionModel
   alias LangChain.Decisions.Answer
-  alias LangChain.Decisions.Models.DecisionModel
   alias LangChain.Decisions.DecisionResult
-  alias LangChain.Decisions.Models.DecisionCloudflare
-  alias LangChain.Decisions.Models.DecisionGoogleAI
-  alias LangChain.Decisions.Models.DecisionJev
   alias LangChain.Decisions.Question
   alias LangChain.LangChainError
   alias LangChain.Message.ContentPart

@@ -173,10 +173,10 @@ defmodule LangChain.MixProject do
           LangChain.FileUploader.FileResult
         ],
         "Decision Models": [
-          LangChain.Decisions.Models.DecisionModel,
-          LangChain.Decisions.Models.DecisionJev,
-          LangChain.Decisions.Models.DecisionCloudflare,
-          LangChain.Decisions.Models.DecisionGoogleAI,
+          LangChain.DecisionModels.DecisionModel,
+          LangChain.DecisionModels.DecisionJev,
+          LangChain.DecisionModels.DecisionCloudflare,
+          LangChain.DecisionModels.DecisionGoogleAI,
           LangChain.Decisions.Question,
           LangChain.Decisions.Answer,
           LangChain.Decisions.DecisionResult

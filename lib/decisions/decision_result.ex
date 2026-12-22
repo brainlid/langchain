@@ -1,6 +1,6 @@
 defmodule LangChain.Decisions.DecisionResult do
   @moduledoc """
-  The result of `LangChain.Decisions.Models.DecisionModel.decide/3`.
+  The result of `LangChain.DecisionModels.DecisionModel.decide/3`.
 
   - `:answers` - A map of `LangChain.Decisions.Answer` structs keyed by the
     same keys the questions were given with.

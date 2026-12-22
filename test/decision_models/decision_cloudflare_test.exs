@@ -1,9 +1,9 @@
-defmodule LangChain.Decisions.Models.DecisionCloudflareTest do
+defmodule LangChain.DecisionModels.DecisionCloudflareTest do
   use ExUnit.Case, async: true
   use Mimic
+  alias LangChain.DecisionModels.DecisionCloudflare
+  alias LangChain.DecisionModels.DecisionModel
   alias LangChain.Decisions.Answer
-  alias LangChain.Decisions.Models.DecisionCloudflare
-  alias LangChain.Decisions.Models.DecisionModel
   alias LangChain.Decisions.DecisionResult
   alias LangChain.Decisions.Question
   alias LangChain.LangChainError
@@ -160,6 +160,35 @@ defmodule LangChain.Decisions.Models.DecisionCloudflareTest do
       assert %{urgent: %Answer{type: :noul, noul: 0.93, confidence: nil}} = result.answers
       assert %{severity: %Answer{type: :score, score: 1.7}} = result.answers
       assert %TokenUsage{input: 120, output: 0} = result.usage
+    end
+
+    test "skips auth when there is no API token" do
+      expect(LangChain.Config, :resolve, fn :cloudflare_api_key, nil -> nil end)
+
+      expect(Req, :post, fn req ->
+        assert req.options[:auth] == nil
+        {:ok, %Req.Response{status: 200, body: @decision}}
+      end)
+
+      model = DecisionCloudflare.new!(%{endpoint: "http://localhost:30000/v1/systemone"})
+      assert {:ok, _} = DecisionCloudflare.decide(model, "text", questions())
+    end
+
+    test "merges req_config into the request" do
+      expect(Req, :post, fn req ->
+        assert Req.Request.get_header(req, "cf-aig-authorization") == ["Bearer gateway"]
+        assert req.options[:auth] == {:bearer, "token"}
+        {:ok, %Req.Response{status: 200, body: @decision}}
+      end)
+
+      model =
+        DecisionCloudflare.new!(%{
+          account_id: "acct",
+          api_key: "token",
+          req_config: %{headers: [{"cf-aig-authorization", "Bearer gateway"}]}
+        })
+
+      assert {:ok, _} = DecisionCloudflare.decide(model, "text", questions())
     end
 
     test "accepts an unwrapped response" do

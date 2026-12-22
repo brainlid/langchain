@@ -20,7 +20,7 @@ defmodule LangChain.Telemetry do
   * `[:langchain, :llm, :response, :non_streaming]` - Emitted when a non-streaming response is received from an LLM
   * `[:langchain, :llm, :response, :streaming]` - Emitted when a streaming response is received from an LLM
   * `[:langchain, :decision, :call, :start]` - Emitted when a decision model call starts
-    (see `LangChain.Decisions.Models.DecisionModel`)
+    (see `LangChain.DecisionModels.DecisionModel`)
   * `[:langchain, :decision, :call, :stop]` - Emitted when a decision model call completes
   * `[:langchain, :decision, :call, :exception]` - Emitted when a decision model call raises an exception
   * `[:langchain, :chain, :execute, :start]` - Emitted when a chain execution starts

@@ -1,4 +1,4 @@
-defmodule LangChain.Decisions.Models.DecisionModel do
+defmodule LangChain.DecisionModels.DecisionModel do
   @moduledoc """
   Behaviour for decision models.
 
@@ -9,16 +9,16 @@ defmodule LangChain.Decisions.Models.DecisionModel do
 
   Supported providers:
 
-  - `LangChain.Decisions.Models.DecisionJev` - TypeSafe's Jev. Also works with any
+  - `LangChain.DecisionModels.DecisionJev` - TypeSafe's Jev. Also works with any
     server that implements the System One API, like a self-hosted Clef.
-  - `LangChain.Decisions.Models.DecisionCloudflare` - Cloudflare's Clef and Clef-flash
+  - `LangChain.DecisionModels.DecisionCloudflare` - Cloudflare's Clef and Clef-flash
     on Workers AI.
-  - `LangChain.Decisions.Models.DecisionGoogleAI` - Google's Gemini Decision 1.
+  - `LangChain.DecisionModels.DecisionGoogleAI` - Google's Gemini Decision 1.
 
   ## Example
 
-      alias LangChain.Decisions.Models.DecisionModel
-      alias LangChain.Decisions.Models.DecisionJev
+      alias LangChain.DecisionModels.DecisionJev
+      alias LangChain.DecisionModels.DecisionModel
       alias LangChain.Decisions.Question
 
       model = DecisionJev.new!(%{})

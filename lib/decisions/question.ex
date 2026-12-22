@@ -1,6 +1,6 @@
 defmodule LangChain.Decisions.Question do
   @moduledoc """
-  A question asked of a decision model. See `LangChain.Decisions.Models.DecisionModel`.
+  A question asked of a decision model. See `LangChain.DecisionModels.DecisionModel`.
 
   A decision model doesn't write an answer. It returns a probability for every
   allowed answer, so each question declares the answers it allows by its type:
@@ -13,7 +13,7 @@ defmodule LangChain.Decisions.Question do
     a probability for every level and their weighted average. Build one with
     `score!/2`.
   - `:box` - Locate something in an image. Only supported by
-    `LangChain.Decisions.Models.DecisionJev`. Build one with `box!/1`.
+    `LangChain.DecisionModels.DecisionJev`. Build one with `box!/1`.
 
   ## Fields
 

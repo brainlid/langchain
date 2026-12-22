@@ -1,8 +1,8 @@
-defmodule LangChain.Decisions.Models.DecisionGoogleAI do
+defmodule LangChain.DecisionModels.DecisionGoogleAI do
   @moduledoc """
   A decision model using Google's [Gemini Decisions
   API](https://aistudio.google.com/docs/decisions-api) with Gemini Decision 1.
-  See `LangChain.Decisions.Models.DecisionModel` for usage.
+  See `LangChain.DecisionModels.DecisionModel` for usage.
 
       model = DecisionGoogleAI.new!(%{})
       {:ok, result} = DecisionModel.decide(model, input, questions)
@@ -32,7 +32,7 @@ defmodule LangChain.Decisions.Models.DecisionGoogleAI do
   import Ecto.Changeset
   alias __MODULE__
   alias LangChain.Config
-  alias LangChain.Decisions.Models.DecisionModel
+  alias LangChain.DecisionModels.DecisionModel
   alias LangChain.Decisions.DecisionResult
   alias LangChain.Decisions.Question
   alias LangChain.LangChainError
@@ -53,11 +53,16 @@ defmodule LangChain.Decisions.Models.DecisionGoogleAI do
     field :receive_timeout, :integer, default: 60_000
     # Number of retries on closed-connection errors (stale pool).
     field :retry_count, :integer, default: 2
+
+    # Req options to merge into the request.
+    # Refer to `https://hexdocs.pm/req/Req.html#new/1-options` for
+    # `Req.new` supported set of options.
+    field :req_config, :map, default: %{}
   end
 
   @type t :: %DecisionGoogleAI{}
 
-  @create_fields [:endpoint, :model, :api_key, :receive_timeout, :retry_count]
+  @create_fields [:endpoint, :model, :api_key, :receive_timeout, :retry_count, :req_config]
   @required_fields [:endpoint, :model]
 
   @doc """
@@ -133,7 +138,15 @@ defmodule LangChain.Decisions.Models.DecisionGoogleAI do
     if DecisionModel.content_parts?(input) do
       DecisionModel.map_parts(input, &part_for_api/1)
     else
-      {:ok, Jason.encode!(input)}
+      case Jason.encode(input) do
+        {:ok, json} ->
+          {:ok, json}
+
+        {:error, error} ->
+          DecisionModel.unsupported_input(
+            "Input can't be encoded as JSON: #{Exception.message(error)}"
+          )
+      end
     end
   end
 
@@ -191,6 +204,7 @@ defmodule LangChain.Decisions.Models.DecisionGoogleAI do
       # :closed retry. See https://github.com/brainlid/langchain/issues/503
       retry: false
     )
+    |> Req.merge(Keyword.new(model.req_config))
   end
 
   defp process_response(%Req.Response{status: 200, body: %{"answers" => answers} = body}, prep) do

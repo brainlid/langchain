@@ -1,7 +1,7 @@
-defmodule LangChain.Decisions.Models.DecisionJev do
+defmodule LangChain.DecisionModels.DecisionJev do
   @moduledoc """
   A decision model using TypeSafe's [Jev](https://docs.typesafe.ai/) through
-  its System One API. See `LangChain.Decisions.Models.DecisionModel` for usage.
+  its System One API. See `LangChain.DecisionModels.DecisionModel` for usage.
 
       model = DecisionJev.new!(%{model: "jev-latest"})
       {:ok, result} = DecisionModel.decide(model, input, questions)
@@ -38,7 +38,7 @@ defmodule LangChain.Decisions.Models.DecisionJev do
   import Ecto.Changeset
   alias __MODULE__
   alias LangChain.Config
-  alias LangChain.Decisions.Models.DecisionModel
+  alias LangChain.DecisionModels.DecisionModel
   alias LangChain.LangChainError
   alias LangChain.Message.ContentPart
 
@@ -58,11 +58,24 @@ defmodule LangChain.Decisions.Models.DecisionJev do
     field :receive_timeout, :integer, default: 60_000
     # Number of retries on closed-connection errors (stale pool).
     field :retry_count, :integer, default: 2
+
+    # Req options to merge into the request.
+    # Refer to `https://hexdocs.pm/req/Req.html#new/1-options` for
+    # `Req.new` supported set of options.
+    field :req_config, :map, default: %{}
   end
 
   @type t :: %DecisionJev{}
 
-  @create_fields [:endpoint, :model, :api_key, :long_context, :receive_timeout, :retry_count]
+  @create_fields [
+    :endpoint,
+    :model,
+    :api_key,
+    :long_context,
+    :receive_timeout,
+    :retry_count,
+    :req_config
+  ]
   @required_fields [:endpoint, :model]
 
   @doc """
@@ -184,6 +197,7 @@ defmodule LangChain.Decisions.Models.DecisionJev do
     |> maybe_put_auth(get_api_key(model))
     |> maybe_put_header(Map.has_key?(body, "assets"), "typesafe-danger-zone-images")
     |> maybe_put_header(model.long_context, "typesafe-danger-zone-long-context")
+    |> Req.merge(Keyword.new(model.req_config))
   end
 
   defp get_api_key(%DecisionJev{api_key: api_key}) do

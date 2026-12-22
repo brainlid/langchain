@@ -1,9 +1,9 @@
-defmodule LangChain.Decisions.Models.DecisionJevTest do
+defmodule LangChain.DecisionModels.DecisionJevTest do
   use ExUnit.Case, async: true
   use Mimic
+  alias LangChain.DecisionModels.DecisionJev
   alias LangChain.Decisions.Answer
   alias LangChain.Decisions.DecisionResult
-  alias LangChain.Decisions.Models.DecisionJev
   alias LangChain.Decisions.Question
   alias LangChain.LangChainError
   alias LangChain.Message.ContentPart
@@ -61,7 +61,7 @@ defmodule LangChain.Decisions.Models.DecisionJevTest do
   describe "for_api/3" do
     test "sends a text input as the state" do
       model = DecisionJev.new!(%{})
-      {:ok, prepared} = LangChain.Decisions.Models.DecisionModel.prepare_questions(questions())
+      {:ok, prepared} = LangChain.DecisionModels.DecisionModel.prepare_questions(questions())
 
       assert {:ok, body} = DecisionJev.for_api(model, "Checkout is down", prepared)
 
@@ -81,7 +81,7 @@ defmodule LangChain.Decisions.Models.DecisionJevTest do
 
     test "sends a map input as JSON state" do
       model = DecisionJev.new!(%{})
-      {:ok, prepared} = LangChain.Decisions.Models.DecisionModel.prepare_questions(questions())
+      {:ok, prepared} = LangChain.DecisionModels.DecisionModel.prepare_questions(questions())
 
       assert {:ok, %{"state" => %{"ticket" => "Checkout is down"}}} =
                DecisionJev.for_api(model, %{"ticket" => "Checkout is down"}, prepared)
@@ -89,7 +89,7 @@ defmodule LangChain.Decisions.Models.DecisionJevTest do
 
     test "sends images as assets referenced from the state" do
       model = DecisionJev.new!(%{})
-      {:ok, prepared} = LangChain.Decisions.Models.DecisionModel.prepare_questions(questions())
+      {:ok, prepared} = LangChain.DecisionModels.DecisionModel.prepare_questions(questions())
 
       input = [
         ContentPart.text!("The photo the customer sent:"),
@@ -119,7 +119,7 @@ defmodule LangChain.Decisions.Models.DecisionJevTest do
 
     test "returns an error for an image type Jev doesn't support" do
       model = DecisionJev.new!(%{})
-      {:ok, prepared} = LangChain.Decisions.Models.DecisionModel.prepare_questions(questions())
+      {:ok, prepared} = LangChain.DecisionModels.DecisionModel.prepare_questions(questions())
 
       assert {:error, %LangChainError{type: "unsupported_input", message: message}} =
                DecisionJev.for_api(model, [ContentPart.image!("data", media: :webp)], prepared)
@@ -129,7 +129,7 @@ defmodule LangChain.Decisions.Models.DecisionJevTest do
 
     test "returns an error for image URLs and files" do
       model = DecisionJev.new!(%{})
-      {:ok, prepared} = LangChain.Decisions.Models.DecisionModel.prepare_questions(questions())
+      {:ok, prepared} = LangChain.DecisionModels.DecisionModel.prepare_questions(questions())
 
       assert {:error, %LangChainError{type: "unsupported_input"}} =
                DecisionJev.for_api(
@@ -232,6 +232,19 @@ defmodule LangChain.Decisions.Models.DecisionJevTest do
       end)
 
       model = DecisionJev.new!(%{endpoint: "http://localhost:30000/v1/systemone"})
+      assert {:ok, _} = DecisionJev.decide(model, "text", questions())
+    end
+
+    test "merges req_config into the request" do
+      expect(Req, :post, fn req ->
+        assert req.options[:connect_options] == [timeout: 1_234]
+        assert req.options[:auth] == {:bearer, "key"}
+        {:ok, %Req.Response{status: 200, body: @success_body}}
+      end)
+
+      model =
+        DecisionJev.new!(%{api_key: "key", req_config: %{connect_options: [timeout: 1_234]}})
+
       assert {:ok, _} = DecisionJev.decide(model, "text", questions())
     end
 
