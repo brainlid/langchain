@@ -107,9 +107,10 @@ defmodule ChatModels.ChatOllamaAITest do
       assert data.options.top_p == 0.0
     end
 
-    test "sends the default keep_alive as a top level field", %{ollama_ai: ollama_ai} do
+    test "omits keep_alive by default so the server setting applies", %{ollama_ai: ollama_ai} do
+      assert ollama_ai.keep_alive == nil
       data = ChatOllamaAI.for_api(ollama_ai, [], [])
-      assert %{keep_alive: "5m"} = data
+      refute Map.has_key?(data, :keep_alive)
       refute Map.has_key?(data.options, :keep_alive)
     end
 
@@ -1060,7 +1061,7 @@ defmodule ChatModels.ChatOllamaAITest do
       assert result == %{
                "endpoint" => "http://localhost:11434/api/chat",
                "format" => nil,
-               "keep_alive" => "5m",
+               "keep_alive" => nil,
                "mirostat" => 0,
                "mirostat_eta" => 0.1,
                "mirostat_tau" => 5.0,

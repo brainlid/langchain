@@ -246,9 +246,12 @@ defmodule LangChain.ChatModels.ChatOllamaAI do
     # See https://github.com/ollama/ollama/blob/main/docs/api.md#request-structured-outputs
     field :format, :any, virtual: true
 
-    # Change Keep Alive setting for unloading the model from memory.
-    # (Default: "5m", set to a negative interval to disable)
-    field :keep_alive, :string, default: "5m"
+    # How long Ollama keeps the model loaded in memory after the request, as a
+    # duration such as "10m" or "1h". "0" unloads it right away and a negative
+    # duration such as "-1m" keeps it loaded indefinitely. When nil, the field
+    # is left out of the request and the server's `OLLAMA_KEEP_ALIVE` setting
+    # applies (5 minutes unless configured).
+    field :keep_alive, :string
 
     # Enable Mirostat sampling for controlling perplexity.
     # (default: 0, 0 = disabled, 1 = Mirostat, 2 = Mirostat 2.0)
