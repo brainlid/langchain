@@ -276,7 +276,10 @@ if Code.ensure_loaded?(ReqLLM) do
       # request always runs; this controls additional attempts only.
       field :retry_count, :integer, default: 2
 
-      # Req options merged into the underlying Req.Request (advanced use)
+      # Req options passed to req_llm as `:req_http_options` (advanced use).
+      # Non-streaming requests merge them into the underlying Req.Request.
+      # Streaming requests go through Finch rather than Req, so only
+      # `:headers` and `:connect_options` take effect there.
       field :req_opts, :any, virtual: true, default: []
     end
 
@@ -1269,6 +1272,7 @@ if Code.ensure_loaded?(ReqLLM) do
       |> maybe_put(:api_key, model.api_key)
       |> maybe_put(:base_url, model.base_url)
       |> maybe_put(:receive_timeout, model.receive_timeout)
+      |> maybe_put_req_opts(model.req_opts)
       |> merge_provider_opts(model.provider_opts)
       |> merge_request_provider_options(search_opts)
     end
@@ -1363,6 +1367,10 @@ if Code.ensure_loaded?(ReqLLM) do
 
     defp maybe_put(opts, _key, nil), do: opts
     defp maybe_put(opts, key, value), do: Keyword.put(opts, key, value)
+
+    # An empty list adds nothing, so req_llm applies its own defaults.
+    defp maybe_put_req_opts(opts, req_opts) when req_opts in [nil, []], do: opts
+    defp maybe_put_req_opts(opts, req_opts), do: Keyword.put(opts, :req_http_options, req_opts)
 
     defp merge_provider_opts(opts, nil), do: opts
     defp merge_provider_opts(opts, provider_opts) when provider_opts == %{}, do: opts
