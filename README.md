@@ -359,6 +359,37 @@ The `serving` is the module name of the `Nx.Serving` that is hosting the model.
 
 See the [`LangChain.ChatModels.ChatBumblebee` documentation](https://hexdocs.pm/langchain/LangChain.ChatModels.ChatBumblebee.html) for more details.
 
+### Decision Models
+
+Decision models answer closed questions about an input. Instead of generating text, they return a probability for every allowed answer of every question in a single pass, which makes them fast and cheap for routing, tool selection, policy checks and grading. Supported providers:
+
+- `LangChain.DecisionModels.DecisionJev` - [TypeSafe's Jev](https://docs.typesafe.ai/), or any server implementing the System One API (`config :langchain, :typesafe_api_key, ...`)
+- `LangChain.DecisionModels.DecisionCloudflare` - [Cloudflare's Clef and Clef-flash](https://developers.cloudflare.com/workers-ai/models/clef/) on Workers AI (`:cloudflare_account_id` and `:cloudflare_api_key`)
+- `LangChain.DecisionModels.DecisionGoogleAI` - [Gemini Decision 1](https://aistudio.google.com/docs/decisions-api) (`:google_ai_key`)
+
+```elixir
+alias LangChain.DecisionModels.DecisionModel
+alias LangChain.DecisionModels.DecisionJev
+alias LangChain.Decisions.Question
+
+{:ok, result} =
+  DecisionModel.decide(DecisionJev.new!(%{}), "Checkout has been failing for an hour.", %{
+    urgent: Question.noul!("Is this support request urgent?"),
+    team:
+      Question.choice!("Which team should handle this?", %{
+        "billing" => "Payment or subscription issues",
+        "technical" => "Bugs or integration problems"
+      }),
+    frustration: Question.score!("How frustrated is the customer?", ["Calm", "Annoyed", "Furious"])
+  })
+
+result.answers.urgent.noul         #=> 0.97 (probability of "yes")
+result.answers.team.choice         #=> "technical"
+result.answers.frustration.score   #=> 1.2 (probability-weighted level)
+```
+
+The input can also be a map (sent as JSON) or a list of `ContentPart` structs to include images. See the [`LangChain.DecisionModels.DecisionModel` documentation](https://hexdocs.pm/langchain/LangChain.DecisionModels.DecisionModel.html) for details.
+
 ## Testing
 
 Before you can run live API tests, you need to provide your API keys. Copy the example file and populate it with your values:
@@ -381,7 +412,17 @@ mix test --include live_aws_mantle
 mix test --include live_mistral_ai
 mix test --include live_grok
 mix test --include live_vertex_ai
+mix test --include live_jev
+mix test --include live_cloudflare
+mix test --include live_google_ai
 mix test test/tools/calculator_test.exs --include live_call
+```
+
+`live_cloudflare` and `live_google_ai` also tag chat model tests. To run only the decision model live tests, give the directory or file:
+
+```
+mix test test/decision_models --include live_call
+mix test test/decision_models/decision_cloudflare_test.exs --include live_cloudflare
 ```
 
 NOTE: This will use the configured API credentials which creates billable events.

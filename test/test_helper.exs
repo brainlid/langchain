@@ -13,6 +13,7 @@ Application.put_env(:langchain, :vertex_ai_key, System.get_env("VERTEX_API_KEY",
 Application.put_env(:langchain, :vertex_ai_endpoint, System.get_env("VERTEX_API_ENDPOINT", ""))
 Application.put_env(:langchain, :vertex_project_id, System.get_env("VERTEX_PROJECT_ID", ""))
 Application.put_env(:langchain, :xai_api_key, System.get_env("XAI_API_KEY", ""))
+Application.put_env(:langchain, :typesafe_api_key, System.get_env("TYPESAFE_API_KEY", ""))
 
 Application.put_env(
   :langchain,

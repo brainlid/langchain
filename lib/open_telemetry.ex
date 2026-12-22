@@ -62,6 +62,7 @@ if Code.ensure_loaded?(:opentelemetry) do
     | `[:langchain, :chain, :execute, ...]` | `invoke_agent llm_chain`    | `:internal` |
     | `[:langchain, :llm, :call, ...]`      | `chat {model}`              | `:client`  |
     | `[:langchain, :tool, :call, ...]`     | `execute_tool {tool_name}`  | `:internal` |
+    | `[:langchain, :decision, :call, ...]` | `decide {model}`            | `:client`  |
 
     ## Langfuse Integration
 

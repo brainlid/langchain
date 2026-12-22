@@ -50,6 +50,8 @@ if Code.ensure_loaded?(:opentelemetry) do
         [:langchain, :llm, :call, :stop],
         [:langchain, :llm, :call, :exception],
         [:langchain, :llm, :stream, :first_token],
+        [:langchain, :decision, :call, :stop],
+        [:langchain, :decision, :call, :exception],
         [:langchain, :chain, :execute, :stop],
         [:langchain, :chain, :execute, :exception],
         [:langchain, :tool, :call, :stop],
@@ -101,6 +103,18 @@ if Code.ensure_loaded?(:opentelemetry) do
            _config
          ) do
       common_attrs = common_attributes("chat", metadata)
+      emit_duration(measurements, common_attrs)
+      emit_token_usage(metadata, common_attrs)
+      :ok
+    end
+
+    defp do_handle_event(
+           [:langchain, :decision, :call, :stop],
+           measurements,
+           metadata,
+           _config
+         ) do
+      common_attrs = common_attributes("decide", metadata)
       emit_duration(measurements, common_attrs)
       emit_token_usage(metadata, common_attrs)
       :ok
@@ -173,6 +187,7 @@ if Code.ensure_loaded?(:opentelemetry) do
     end
 
     defp operation_name_for(:llm, :call), do: "chat"
+    defp operation_name_for(:decision, :call), do: "decide"
     defp operation_name_for(:chain, :execute), do: "invoke_agent"
     defp operation_name_for(:tool, :call), do: "execute_tool"
 

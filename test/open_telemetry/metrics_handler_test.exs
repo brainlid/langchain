@@ -169,6 +169,47 @@ defmodule LangChain.OpenTelemetry.MetricsHandlerTest do
     end
   end
 
+  describe "decision call emission" do
+    test "emits duration and token usage under the decide operation" do
+      MetricsHandler.handle_event(
+        [:langchain, :decision, :call, :stop],
+        %{duration: native(1)},
+        %{provider: "cloudflare", model: "clef", token_usage: %{input: 120, output: 0}},
+        nil
+      )
+
+      assert_received {:metric, [:langchain, :otel, :operation, :duration], %{duration_s: 1.0},
+                       attrs}
+
+      assert attrs["gen_ai.operation.name"] == "decide"
+      assert attrs["gen_ai.provider.name"] == "cloudflare"
+      assert attrs["gen_ai.request.model"] == "clef"
+
+      assert_received {:metric, [:langchain, :otel, :token, :usage], %{tokens: 120},
+                       %{"gen_ai.token.type" => "input", "gen_ai.operation.name" => "decide"}}
+
+      assert_received {:metric, [:langchain, :otel, :token, :usage], %{tokens: 0},
+                       %{"gen_ai.token.type" => "output"}}
+    end
+
+    test "tags a failed decision call with error.type" do
+      MetricsHandler.handle_event(
+        [:langchain, :decision, :call, :exception],
+        %{duration: native(1)},
+        %{provider: "typesafe", model: "jev-latest", error: %RuntimeError{message: "boom"}},
+        nil
+      )
+
+      assert_received {:metric, [:langchain, :otel, :operation, :duration], _measurements,
+                       %{"gen_ai.operation.name" => "decide", "error.type" => "RuntimeError"}}
+    end
+
+    test "attaches to the decision events" do
+      assert [:langchain, :decision, :call, :stop] in MetricsHandler.events()
+      assert [:langchain, :decision, :call, :exception] in MetricsHandler.events()
+    end
+  end
+
   describe "failure (exception) emission" do
     test "emits a duration metric tagged with error.type for a failed LLM call" do
       MetricsHandler.handle_event(

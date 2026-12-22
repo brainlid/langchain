@@ -484,6 +484,48 @@ defmodule LangChain.OpenTelemetry.AttributesTest do
     end
   end
 
+  describe "decision_call_start/1" do
+    test "returns the decide operation, model, provider and server" do
+      attrs =
+        Attributes.decision_call_start(%{
+          model: "gemini-decision-1",
+          provider: "google",
+          endpoint: "https://generativelanguage.googleapis.com/v1beta/decisions"
+        })
+
+      assert {"gen_ai.operation.name", "decide"} in attrs
+      assert {"gen_ai.request.model", "gemini-decision-1"} in attrs
+      assert {"gen_ai.provider.name", "gcp.gemini"} in attrs
+      assert {"server.address", "generativelanguage.googleapis.com"} in attrs
+      assert {"server.port", 443} in attrs
+    end
+
+    test "omits a missing provider and endpoint" do
+      attrs = Attributes.decision_call_start(%{model: "clef"})
+
+      assert {"gen_ai.request.model", "clef"} in attrs
+      refute Enum.any?(attrs, fn {k, _v} -> k in ["gen_ai.provider.name", "server.address"] end)
+    end
+  end
+
+  describe "decision_call_stop/1" do
+    test "returns the token usage and response model" do
+      attrs =
+        Attributes.decision_call_stop(%{
+          response_model: "jev-1.14.0",
+          token_usage: %{input: 120, output: 0}
+        })
+
+      assert {"gen_ai.response.model", "jev-1.14.0"} in attrs
+      assert {"gen_ai.usage.input_tokens", 120} in attrs
+      assert {"gen_ai.usage.output_tokens", 0} in attrs
+    end
+
+    test "returns nothing when the call reported neither" do
+      assert Attributes.decision_call_stop(%{token_usage: nil, response_model: nil}) == []
+    end
+  end
+
   describe "tool_call/2" do
     test "builds tool call attributes" do
       metadata = %{tool_name: "calculator", tool_call_id: "call-123"}

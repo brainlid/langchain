@@ -19,6 +19,10 @@ defmodule LangChain.Telemetry do
   * `[:langchain, :llm, :response]` - Emitted when a response is received from an LLM
   * `[:langchain, :llm, :response, :non_streaming]` - Emitted when a non-streaming response is received from an LLM
   * `[:langchain, :llm, :response, :streaming]` - Emitted when a streaming response is received from an LLM
+  * `[:langchain, :decision, :call, :start]` - Emitted when a decision model call starts
+    (see `LangChain.DecisionModels.DecisionModel`)
+  * `[:langchain, :decision, :call, :stop]` - Emitted when a decision model call completes
+  * `[:langchain, :decision, :call, :exception]` - Emitted when a decision model call raises an exception
   * `[:langchain, :chain, :execute, :start]` - Emitted when a chain execution starts
   * `[:langchain, :chain, :execute, :stop]` - Emitted when a chain execution completes
   * `[:langchain, :chain, :execute, :exception]` - Emitted when a chain execution raises an exception
@@ -106,6 +110,10 @@ defmodule LangChain.Telemetry do
   * **LLM call `:stop`** (includes enriched fields):
     `%{model: String.t(), provider: String.t(), message_count: integer(), tools_count: integer(), request_options: map(), output_type: String.t(), endpoint: String.t() | nil, call_id: String.t(), token_usage: TokenUsage.t() | nil, result: term()}`
 
+  * **Decision call `:start`**:
+    `%{model: String.t(), provider: String.t(), question_count: integer(), endpoint: String.t() | nil, call_id: String.t()}`
+  * **Decision call `:stop`** (includes enriched fields):
+    `%{model: String.t(), provider: String.t(), question_count: integer(), endpoint: String.t() | nil, call_id: String.t(), token_usage: TokenUsage.t() | nil, response_model: String.t() | nil, result: term()}`
   * **Chain execution `:start`**:
     `%{chain_type: String.t(), mode: term(), message_count: integer(), tools_count: integer(), custom_context: term(), call_id: String.t()}`
 
