@@ -458,6 +458,10 @@ defmodule LangChain.Chains.ChainCallbacks do
   Fires after individual tool execution, before results are aggregated.
   Useful for showing per-tool success indicators.
 
+  Fires in the chain's process. An `async: true` call reports as soon as its
+  own Task finishes, while slower calls in the same batch are still running.
+  A sync call runs, and reports, after the batch's async calls are done.
+
   - First argument: LLMChain.t()
   - Second argument: ToolCall that was executed
   - Third argument: ToolResult that was generated

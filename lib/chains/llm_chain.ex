@@ -236,6 +236,14 @@ defmodule LangChain.Chains.LLMChain do
   - Multiple such operations can run in parallel safely
   - The tool has no side effects that depend on ordering
 
+  Each async call fires `:on_tool_execution_completed` (or
+  `:on_tool_execution_failed`) as soon as its own Task finishes, so a quick
+  async call reports promptly even when it shares a batch with a slow one.
+  Sync calls run one at a time after every async call in the batch is done,
+  so a sync tool never runs while another call of its batch is in flight.
+  Marking quick, read-only tools `async: true` lets them report without
+  waiting on the rest of the batch.
+
       Function.new!(%{
         name: "web_search",
         async: true,  # Enables parallel execution
@@ -1828,9 +1836,10 @@ defmodule LangChain.Chains.LLMChain do
   The calls that will run are executed the way `execute_tool_calls/2` executes
   them. Every one is announced with `:on_tool_execution_started` before any of
   them runs. Calls to `async: true` tools run concurrently, each in its own
-  Task, under one shared `async_tool_timeout` deadline; the rest run after
-  them, in call order. Results keep the order of `tool_calls` whatever order
-  the calls finish in.
+  Task, under one shared `async_tool_timeout` deadline, and each one's
+  completion callbacks fire as soon as it finishes. The rest run after them,
+  in call order. Results keep the order of `tool_calls` whatever order the
+  calls finish in.
 
   Returns the updated chain with tool results added and callbacks fired.
 
@@ -1926,25 +1935,26 @@ defmodule LangChain.Chains.LLMChain do
           disposition
       end)
 
-    # One shared deadline covers the whole async batch, and it is awaited
-    # before any sync tool runs.
-    awaited =
-      for({:await, _call, task} <- spawned, do: task)
-      |> Task.await_many(chain.async_tool_timeout || default_async_tool_timeout())
-
-    # Walk the slots in call order, taking each async result off the awaited
-    # list and running each sync call in place. The empty accumulator match
-    # holds the two lists to the same length.
+    # Each async call's callbacks fire as its Task finishes, under one shared
+    # deadline for the whole batch. The batch is done before any sync tool runs.
     # An executed call's result is checked for an identical retry before its
     # callbacks fire, so they report the content the model is given. A settled
     # result was checked where it was made.
-    {combined_results, []} =
-      Enum.map_reduce(spawned, awaited, fn
-        {:await, call, _task}, [result | rest] ->
-          result = note_identical_retry(chain, result)
-          {fire_tool_execution_callbacks(chain, call, result), rest}
+    async_results =
+      await_async_tools(
+        chain,
+        for({:await, call, task} <- spawned, do: {call, task}),
+        chain.async_tool_timeout || default_async_tool_timeout()
+      )
 
-        {:execute, call, func}, rest ->
+    # Walk the slots in call order, placing each async result in its slot and
+    # running each sync call in place.
+    combined_results =
+      Enum.map(spawned, fn
+        {:await, _call, task} ->
+          Map.fetch!(async_results, task.ref)
+
+        {:execute, call, func} ->
           Callbacks.fire(chain.callbacks, :on_tool_pre_execution, [chain, call, func])
 
           result =
@@ -1952,10 +1962,10 @@ defmodule LangChain.Chains.LLMChain do
             |> execute_tool_call(func, verbose: verbose, context: use_context)
             |> then(&note_identical_retry(chain, &1))
 
-          {fire_tool_execution_callbacks(chain, call, result), rest}
+          fire_tool_execution_callbacks(chain, call, result)
 
-        {:settled, result}, rest ->
-          {result, rest}
+        {:settled, result} ->
+          result
       end)
 
     # Fire interrupt callback if any tools interrupted
@@ -1980,6 +1990,66 @@ defmodule LangChain.Chains.LLMChain do
     updated_chain
     |> fire_callback_and_return(:on_message_processed, [result_message])
     |> fire_callback_and_return(:on_tool_response_created, [result_message])
+  end
+
+  # Awaits the async tool Tasks of one batch, handling each reply as it
+  # arrives: the result is checked for an identical retry and the call's
+  # callbacks fire then, from this process, while slower Tasks keep running.
+  # Returns the results keyed by Task ref.
+  #
+  # One deadline covers the batch. When it passes, or when a Task goes down
+  # without replying, this exits with the same reason `Task.await_many/2`
+  # gives, and the linked Tasks still running exit with it.
+  @spec await_async_tools(t(), [{ToolCall.t(), Task.t()}], timeout()) :: %{
+          reference() => ToolResult.t()
+        }
+  defp await_async_tools(_chain, [], _timeout), do: %{}
+
+  defp await_async_tools(%LLMChain{} = chain, calls_and_tasks, timeout) do
+    tasks = Enum.map(calls_and_tasks, fn {_call, task} -> task end)
+    pending = Map.new(calls_and_tasks, fn {call, task} -> {task.ref, call} end)
+    timeout_ref = make_ref()
+
+    timer_ref =
+      if timeout != :infinity, do: Process.send_after(self(), timeout_ref, timeout)
+
+    try do
+      collect_async_tools(chain, pending, %{}, {timeout_ref, tasks, timeout})
+    after
+      timer_ref && Process.cancel_timer(timer_ref)
+
+      receive do
+        ^timeout_ref -> :ok
+      after
+        0 -> :ok
+      end
+    end
+  end
+
+  defp collect_async_tools(_chain, pending, results, _deadline) when map_size(pending) == 0,
+    do: results
+
+  defp collect_async_tools(chain, pending, results, {timeout_ref, tasks, timeout} = deadline) do
+    receive do
+      ^timeout_ref ->
+        demonitor_pending(pending)
+        exit({:timeout, {Task, :await_many, [tasks, timeout]}})
+
+      {:DOWN, ref, _, _proc, reason} when is_map_key(pending, ref) ->
+        demonitor_pending(pending)
+        exit({reason, {Task, :await_many, [tasks, timeout]}})
+
+      {ref, result} when is_map_key(pending, ref) ->
+        Process.demonitor(ref, [:flush])
+        {call, pending} = Map.pop!(pending, ref)
+        result = note_identical_retry(chain, result)
+        fire_tool_execution_callbacks(chain, call, result)
+        collect_async_tools(chain, pending, Map.put(results, ref, result), deadline)
+    end
+  end
+
+  defp demonitor_pending(pending) do
+    Enum.each(pending, fn {ref, _call} -> Process.demonitor(ref, [:flush]) end)
   end
 
   @doc """

@@ -5199,6 +5199,90 @@ defmodule LangChain.Chains.LLMChainTest do
       assert_received {:interrupted, [%ToolResult{is_interrupt: true}]}
     end
 
+    test "an async call's completion callback fires when it finishes, not when the batch does" do
+      test_pid = self()
+
+      callbacks = %{
+        on_tool_execution_completed: fn _chain, call, _result ->
+          send(test_pid, {:completed, call.name})
+        end
+      }
+
+      chain =
+        decided_chain(
+          [blocking_tool("slow", test_pid), recording_tool("fast", test_pid, async: true)],
+          callbacks
+        )
+
+      runner =
+        Task.async(fn ->
+          LLMChain.execute_tool_calls_with_decisions(chain, calls_for(["slow", "fast"]), [
+            %{type: :approve},
+            %{type: :approve}
+          ])
+        end)
+
+      assert_receive {:entered, "slow", slow_pid}, 1_000
+
+      # The slow call is still blocked, so the fast call can only report
+      # completion if its callback does not wait for the whole batch.
+      assert_receive {:completed, "fast"}, 1_000
+      refute_received {:completed, "slow"}
+
+      send(slow_pid, :release)
+      updated_chain = Task.await(runner)
+
+      assert_received {:completed, "slow"}
+
+      # Results keep call order although the calls finished in reverse.
+      assert [slow, fast] = updated_chain.last_message.tool_results
+      assert slow.tool_call_id == "call_slow"
+      assert slow.content == [ContentPart.text!("slow done")]
+      assert fast.tool_call_id == "call_fast"
+      assert fast.content == [ContentPart.text!("fast ran")]
+    end
+
+    test "one async_tool_timeout deadline covers the whole async batch" do
+      test_pid = self()
+
+      sleeping_tool = fn name, ms ->
+        Function.new!(%{
+          name: name,
+          description: "Sleeps",
+          async: true,
+          function: fn _args, _context ->
+            Process.sleep(ms)
+            {:ok, "#{name} done"}
+          end
+        })
+      end
+
+      callbacks = %{
+        on_tool_execution_completed: fn _chain, call, _result ->
+          send(test_pid, {:completed, call.name})
+        end
+      }
+
+      # Each call alone finishes inside the timeout, and the second finishes
+      # inside a timeout counted again from the first one's reply. Only a
+      # deadline shared by the batch expires.
+      chain =
+        [sleeping_tool.("early", 60), sleeping_tool.("late", 140)]
+        |> decided_chain(callbacks)
+        |> Map.put(:async_tool_timeout, 100)
+
+      assert {:timeout, {Task, :await_many, _}} =
+               catch_exit(
+                 LLMChain.execute_tool_calls_with_decisions(chain, calls_for(["early", "late"]), [
+                   %{type: :approve},
+                   %{type: :approve}
+                 ])
+               )
+
+      assert_received {:completed, "early"}
+      refute_received {:completed, "late"}
+    end
+
     test "killing the caller stops the async tools it started" do
       test_pid = self()
       names = ["first", "second"]
