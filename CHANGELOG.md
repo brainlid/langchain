@@ -1,5 +1,67 @@
 # Changelog
 
+## v0.18.0
+
+Adds decision models: a new kind of model that answers structured questions
+about an input with typed answers (yes/no, a choice, a score or a bounding
+box) instead of free-form text, with Jev, Gemini Decisions and Cloudflare Clef
+providers. `ToolResult` gains `display_data` so a tool can hand a UI structured
+data to render. When a turn runs several `async: true` tools, each one's
+completion callback now fires as soon as that tool finishes.
+
+Breaking change: `LangChain.Images.ModelsLabImage` is removed.
+
+### Upgrading from v0.17.0 - v0.18.0
+
+- **`LangChain.Images.ModelsLabImage` is removed**, and the `:modelslab_key`
+  config is no longer read. The rest of the image support
+  (`LangChain.Images`, `OpenAIImage`, `GeneratedImage`) is unchanged. To keep
+  using ModelsLab, call its REST API directly with `Req`, or copy the module
+  from the v0.17.0 source:
+  https://github.com/brainlid/langchain/blob/v0.17.0/lib/images/modelslab_image.ex
+  https://github.com/brainlid/langchain/pull/739
+- **`ChatOllamaAI.keep_alive` defaults to `nil`** instead of `"5m"`, and is
+  only sent when set. Requests made with the default are unchanged, so the
+  Ollama server's `OLLAMA_KEEP_ALIVE` setting still applies. A model config
+  saved with `"keep_alive" => "5m"` now sends that value when restored.
+  https://github.com/brainlid/langchain/pull/731
+
+### Added
+
+- Decision models, under `LangChain.DecisionModels` and `LangChain.Decisions`.
+  `DecisionModel.decide/3` takes an input (text, or `ContentPart`s where the
+  provider supports them) and a map of questions built with `Question.noul!/1`
+  (yes/no), `choice!/2`, `score!/2` or `box!/1`, and returns a
+  `DecisionResult` of typed answers. Providers: `DecisionJev` (TypeSafe),
+  `DecisionGoogleAI` (Gemini Decisions) and `DecisionCloudflare` (Cloudflare
+  Workers AI). Calls emit `[:langchain, :decision, :call, ...]` telemetry and
+  OpenTelemetry spans. https://github.com/brainlid/langchain/pull/733
+- `ToolResult` has a `display_data` field: optional structured data a UI uses
+  to show the result, such as the candidates a search tool found. A tool sets
+  it by returning a `%ToolResult{}`. It is never sent to the LLM and reaches
+  the `:on_tool_execution_completed` callback.
+  https://github.com/brainlid/langchain/pull/727
+
+### Changed
+
+- The `gettext` requirement accepts any 1.x release (`~> 0.26.2 or ~> 1.0`).
+  https://github.com/brainlid/langchain/pull/726
+- The optional `abacus` dependency used by the `Calculator` tool requires
+  `~> 2.2.0`. Dependency locks updated, including `req_llm` 1.32.0.
+  https://github.com/brainlid/langchain/pull/736
+
+### Fixed
+
+- When a turn runs several `async: true` tools, each one's
+  `:on_tool_execution_completed` callback fires as it finishes rather than
+  after the slowest one. Results and their order are unchanged.
+  https://github.com/brainlid/langchain/pull/734
+- `ChatReqLLM` passes `req_opts` to req_llm as `:req_http_options`, so they
+  take effect. Streaming requests apply only `:headers` and
+  `:connect_options`. https://github.com/brainlid/langchain/pull/732
+- `ChatOllamaAI` sends `keep_alive` when it is set.
+  https://github.com/brainlid/langchain/pull/731
+
 ## v0.17.0
 
 `ChatAnthropic` can run Claude on Google Cloud Vertex AI and parses the
