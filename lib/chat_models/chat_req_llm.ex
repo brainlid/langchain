@@ -276,7 +276,10 @@ if Code.ensure_loaded?(ReqLLM) do
       # request always runs; this controls additional attempts only.
       field :retry_count, :integer, default: 2
 
-      # Req options merged into the underlying Req.Request (advanced use)
+      # Req options passed to req_llm as `:req_http_options` (advanced use).
+      # Non-streaming requests merge them into the underlying Req.Request.
+      # Streaming requests go through Finch rather than Req, so only
+      # `:headers` and `:connect_options` take effect there.
       field :req_opts, :any, virtual: true, default: []
     end
 
