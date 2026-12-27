@@ -550,6 +550,40 @@ defmodule LangChain.ChatModels.ChatDeepSeekTest do
                "role" => :tool
              }
     end
+
+    test "passes back the thinking of an assistant message as reasoning_content" do
+      deepseek = ChatDeepSeek.new!()
+
+      message =
+        Message.new_assistant!(%{
+          content: [
+            ContentPart.thinking!("I need the weather tool."),
+            ContentPart.text!("Let me check.")
+          ],
+          tool_calls: [
+            ToolCall.new!(%{
+              call_id: "call_123",
+              name: "get_weather",
+              arguments: %{"city" => "Paris"}
+            })
+          ]
+        })
+
+      json = ChatDeepSeek.for_api(deepseek, message)
+
+      assert json["reasoning_content"] == "I need the weather tool."
+      assert json["content"] == "Let me check."
+      assert [%{"id" => "call_123"}] = json["tool_calls"]
+    end
+
+    test "omits reasoning_content for an assistant message without thinking" do
+      deepseek = ChatDeepSeek.new!()
+      message = Message.new_assistant!(%{content: [ContentPart.text!("Hi.")]})
+
+      json = ChatDeepSeek.for_api(deepseek, message)
+
+      refute Map.has_key?(json, "reasoning_content")
+    end
   end
 
   describe "do_process_response/2" do
@@ -808,6 +842,30 @@ defmodule LangChain.ChatModels.ChatDeepSeekTest do
                ContentPart.thinking!("reasoning test"),
                ContentPart.text!("test")
              ]
+    end
+
+    test "keeps reasoning content on a tool call response", %{model: model} do
+      response = %{
+        "finish_reason" => "tool_calls",
+        "message" => %{
+          "role" => "assistant",
+          "content" => "",
+          "reasoning_content" => "I need the weather tool.",
+          "tool_calls" => [
+            %{
+              "id" => "call_123",
+              "type" => "function",
+              "function" => %{"name" => "get_weather", "arguments" => "{\"city\":\"Paris\"}"}
+            }
+          ]
+        },
+        "index" => 0
+      }
+
+      assert %Message{} = struct = ChatDeepSeek.do_process_response(model, response)
+
+      assert struct.content == [ContentPart.thinking!("I need the weather tool.")]
+      assert [%ToolCall{call_id: "call_123", name: "get_weather"}] = struct.tool_calls
     end
 
     test "handles receiving message delta with reasoning content", %{model: model} do

@@ -426,6 +426,7 @@ defmodule LangChain.ChatModels.ChatDeepSeek do
       "role" => msg.role,
       "content" => ContentPart.content_to_string(content)
     }
+    |> Utils.conditionally_add_to_map("reasoning_content", get_reasoning_content(msg))
     |> Utils.conditionally_add_to_map("name", msg.name)
     |> Utils.conditionally_add_to_map(
       "tool_calls",
@@ -487,6 +488,13 @@ defmodule LangChain.ChatModels.ChatDeepSeek do
   def for_api(%_{} = _model, %PromptTemplate{} = _template) do
     raise LangChainError, "PromptTemplates must be converted to messages."
   end
+
+  # DeepSeek's thinking mode rejects requests that make tool calls without
+  # passing back the assistant's `reasoning_content`.
+  defp get_reasoning_content(%Message{role: :assistant, content: content}),
+    do: ContentPart.content_to_string(content, :thinking)
+
+  defp get_reasoning_content(%Message{}), do: nil
 
   @doc false
   def get_parameters(%Function{parameters: [], parameters_schema: nil} = _fun) do
@@ -926,6 +934,26 @@ defmodule LangChain.ChatModels.ChatDeepSeek do
     end
   end
 
+  # Complete message carrying thinking in `reasoning_content`.
+  #
+  # Handled ahead of the tool call and plain message clauses so a response that
+  # also calls a tool keeps both. Once the thinking is folded into `content`,
+  # the message is dispatched again for the clause that matches its shape.
+  def do_process_response(
+        model,
+        %{"message" => %{"reasoning_content" => reasoning} = message} = data
+      )
+      when is_binary(reasoning) and reasoning != "" do
+    content = reasoning_content_parts(reasoning, message["content"])
+
+    message =
+      message
+      |> Map.delete("reasoning_content")
+      |> Map.put("content", content)
+
+    do_process_response(model, Map.put(data, "message", message))
+  end
+
   # Full message with tool call
   def do_process_response(
         model,
@@ -1127,21 +1155,6 @@ defmodule LangChain.ChatModels.ChatDeepSeek do
     # Extract DeepSeek-specific metadata
     metadata = extract_response_metadata(data)
 
-    message =
-      case message["reasoning_content"] do
-        nil ->
-          message
-
-        reasoning_content ->
-          content =
-            [
-              ContentPart.thinking!(reasoning_content),
-              ContentPart.text!(message["content"])
-            ]
-
-          Map.put(message, "content", content)
-      end
-
     case Message.new(
            Map.merge(message, %{"status" => status, "index" => index, "metadata" => metadata})
          ) do
@@ -1181,6 +1194,14 @@ defmodule LangChain.ChatModels.ChatDeepSeek do
 
   def do_process_response(_model, other) do
     {:error, LangChainError.exception(message: "Unexpected response", original: other)}
+  end
+
+  defp reasoning_content_parts(reasoning, content) when is_binary(content) and content != "" do
+    [ContentPart.thinking!(reasoning), ContentPart.text!(content)]
+  end
+
+  defp reasoning_content_parts(reasoning, _content) do
+    [ContentPart.thinking!(reasoning)]
   end
 
   # Merge response metadata with existing message metadata
