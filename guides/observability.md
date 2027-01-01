@@ -486,6 +486,28 @@ two can be combined freely.
 > are simply reserved names the tracing layer recognizes; you can mix them with
 > your application's own context freely.
 
+## LangWatch integration
+
+[LangWatch](https://langwatch.ai/) ingests OpenTelemetry traces over OTLP/HTTP.
+Point the OTel exporter at it with your project API key:
+
+```elixir
+# config/runtime.exs
+config :opentelemetry_exporter,
+  otlp_protocol: :http_protobuf,
+  otlp_endpoint: "https://app.langwatch.ai/api/otel",
+  otlp_headers: [
+    {"Authorization", "Bearer " <> System.fetch_env!("LANGWATCH_API_KEY")}
+  ]
+```
+
+LangWatch does not accept OTLP over gRPC, so keep `otlp_protocol` set to
+`:http_protobuf`.
+
+Model names and token counts arrive with the default `setup/1`. To see the input
+and output messages as well, turn on `:capture_input_messages` and
+`:capture_output_messages` (see *Configuration options* above).
+
 ## Robustness
 
 The span handler traps and logs any exception it raises rather than letting it
